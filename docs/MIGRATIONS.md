@@ -185,6 +185,35 @@ today.
 
 ---
 
+## Key sequences — `toetsreeksen.json` (D-081)
+
+`KeySequenceSchemaVersion` (currently **1**). Document shape:
+`{schemaVersion, keySequences: [{Id, Name, Enabled, Hotkey, AppProcess,
+Steps, StepDelayMs, Origin}]}`. Functional key: `Id` (a duplicate `Id` is
+replaced by a fresh one on load). No version-gated migration exists yet and
+no defaults are ever added: a missing file means "no key sequences yet", and
+nothing is written until the user saves one.
+
+`NormalizeKeySequenceItem()` fills absent fields (`Enabled` → `true`,
+`StepDelayMs` → 150, clamped to 0–2000) and rewrites `Hotkey` (`+!V` →
+`!+v`) and `AppProcess` (lower case) into one canonical form. Invalid values
+are kept as they are, so the item shows up as `Ongeldig` and can be fixed,
+instead of being dropped silently.
+
+## Key-sequence library — `packages/toetsreeksen.json` (D-081)
+
+`KeySequenceLibrarySchemaVersion` (currently **1**). Read-only, read live
+from the same source directory as the hotstring packages
+(`BundledPackageDir`), and not listed in `manifest.json`. Shape:
+`{schemaVersion, packages: [{id, name, description?, items: [{id, name,
+description?, steps, hotkey?, app?, stepDelayMs?}]}]}`. Duplicate package or
+item ids and any invalid step reject the whole file
+(`ParseKeySequenceLibraryDocument()`); an invalid optional `hotkey` or `app`
+is ignored. A user adopts an item as a copy, so later library changes never
+alter an adopted key sequence (its `Origin` records `package:<pkg>/<item>`).
+
+---
+
 ## Package settings — `package-settings.json`
 
 `PackageSettingsSchemaVersion` (currently **1**). No version-gated migration
@@ -269,7 +298,8 @@ When a change needs a new default or a new required field:
 `tests/README.md`) covers `ReadSchemaVersion()`/`RejectNewerSchemaVersion()`
 directly and the idempotency of `AddMissingDefaultHotstrings()` /
 `AddMissingDefaultSpeedDials()` / `NormalizeHotstringItem()` /
-`FixKnownDefaultHotstringTypos()` / `FixKnownDefaultHotstringPrefixTypos()`.
+`FixKnownDefaultHotstringTypos()` / `FixKnownDefaultHotstringPrefixTypos()`,
+plus the pure key-sequence normalization and library parsing (D-081).
 It does not
 exercise file I/O, the `.bak`/temp-file write path, GUI refresh, or the
 bundled-package/package-settings loaders — those still depend on manual and

@@ -10,7 +10,8 @@ telefoonnummers op het Windows-klembord technisch te herkennen en te
 normaliseren. Afhankelijk van de gebruikersinstelling kan DocBot een herkend
 nummer doorgeven aan een geconfigureerde interne telefoniedienst of invullen
 in een geconfigureerde SMS-webapplicatie. DocBot verzendt zelf geen
-SMS-berichten. Alles draait via één GUI met sidebar-navigatie en een tray-icoon.
+SMS-berichten. Met toetsreeksen speelt DocBot op één sneltoets een vaste
+reeks toetsen af in een zelf gekozen applicatie. Alles draait via één GUI met sidebar-navigatie en een tray-icoon.
 
 DocBot is ontstaan vanuit behoeften in een ziekenhuisomgeving en wordt daar
 ook toegepast. De software heeft geen beoogd medisch doel: zij verricht geen
@@ -23,7 +24,8 @@ Bestanden
 ---------
 - `DocBot.ahk` — stabiele release 2.4 met de huidige GUI,
   telefoniefunctionaliteit, hotstrings, snelkiesnummers en pakketbeheer.
-- `packages/` — versieerbare ingebouwde hotstringpakketten plus manifest.
+- `packages/` — versieerbare ingebouwde hotstringpakketten plus manifest, en
+  `toetsreeksen.json` met voorgedefinieerde toetsreeksen.
 - `ThirdParty/ColorButton/` — custom-draw ondersteuning voor de moderne
   knoppen, inclusief de oorspronkelijke MIT-licentie.
 - `ThirdParty/JXON/` — JSON-library van TheArkive voor het laden en opslaan
@@ -113,7 +115,8 @@ Functionaliteit — Hotstrings
   `%MyDocuments%\DocBot\telefonie-backup.json` en wordt automatisch
   teruggezet na een reset van het werkplekprofiel.
   Keuzes voor meegeleverde pakketten staan afzonderlijk in
-  `%MyDocuments%\DocBot\package-settings.json`.
+  `%MyDocuments%\DocBot\package-settings.json`; toetsreeksen in
+  `%MyDocuments%\DocBot\toetsreeksen.json`.
 - Gebruikersgegevens zijn per releasekanaal gescheiden: stabiele numerieke
   versies gebruiken `%MyDocuments%\DocBot`. Voor iedere niet-stabiele versie
   bepaalt de buildvorm het profiel, niet het prereleaselabel: een
@@ -237,12 +240,40 @@ De statuskolom gebruikt steeds dezelfde betekenis:
 - **Conflict** — dezelfde afkorting staat in een ander actief pakket.
 - **Actief** — het pakketitem wordt normaal gebruikt.
 
+Functionaliteit — Toetsreeksen
+------------------------------
+Een toetsreeks speelt met één sneltoets een vaste reeks toetsen af in een
+applicatie die je zelf kiest. Handig als je dezelfde handelingen steeds
+herhaalt, bijvoorbeeld bij het voorbereiden van stukken: Shift+Esc,
+Pijl omlaag, Alt+V, Alt+Q, stuk lezen, en weer opnieuw.
+
+- Beheer toetsreeksen op de pagina **Toetsreeksen**. Met **Nieuw** maak je
+  er zelf een; met **Uit pakket...** neem je een voorgedefinieerde reeks over
+  als eigen kopie.
+- Per reeks kies je een naam, een sneltoets met minstens Ctrl of Alt
+  (bijvoorbeeld Alt+Shift+V), de applicatie waarin de reeks werkt en de
+  stappen. Zet iedere stap op een eigen regel, zoals `Shift+Esc`,
+  `Pijl omlaag` of `Alt+V`; `Wacht 500` voegt een pauze van 500 ms toe.
+  Tussen de stappen wacht DocBot standaard 150 ms.
+- De applicatie kies je uit de geopende programma's, of je typt de
+  programmanaam (bijvoorbeeld `winword.exe`). De sneltoets werkt alleen als
+  die applicatie actief is; in andere programma's doet hij niets.
+- DocBot start de reeks pas als je de sneltoets loslaat, en stopt zodra er
+  een andere applicatie actief wordt.
+- DocBot weet niet wat de toetsen in de applicatie doen en leest daar niets
+  uit. Controleer zelf wat een reeks doet voordat je hem gebruikt. De
+  meegeleverde reeksen openen alleen schermen en panelen; ze accorderen of
+  versturen niets.
+- Toetsreeksen worden niet meegeteld in de telemetrie. Het lokale
+  standaardlog noemt alleen een interne ID, de programmanaam en het aantal
+  stappen.
+
 Help in DocBot
 ---------------
-DocBot bevat een aparte Help-pagina met vier uitklapbare onderwerpen:
-telefoon koppelen, bellen en SMS'jes versturen vanuit applicaties 
-die telefoonnummers bevatten, bellen via snelkiesnummers en
-hotstrings gebruiken. De instructies verwijzen expliciet naar de juiste
+DocBot bevat een aparte Help-pagina met uitklapbare onderwerpen, onder
+andere: telefoon koppelen, bellen en SMS'jes versturen vanuit applicaties
+die telefoonnummers bevatten, bellen via snelkiesnummers, hotstrings en
+toetsreeksen gebruiken. De instructies verwijzen expliciet naar de juiste
 pagina's, knoppen en opties in DocBot; die interface-elementen zijn in de
 uitleg vetgedrukt. Verwijzingen naar Overzicht, Telefonie en Hotstrings zijn
 klikbaar en openen direct de betreffende pagina. Er kan steeds één onderwerp
@@ -515,6 +546,12 @@ Changelog
 ---------
 
 ### 2.5 — In ontwikkeling
+- Nieuw: toetsreeksen. Met één sneltoets, bijvoorbeeld Alt+Shift+V, speelt
+  DocBot een vaste reeks toetsen af, zoals Shift+Esc, Pijl omlaag, Alt+V en
+  Alt+Q. Dat scheelt veel herhaald werk, bijvoorbeeld bij het voorbereiden
+  van stukken. Je kiest per reeks zelf de applicatie; daarbuiten doet de
+  sneltoets niets, en DocBot stopt als je naar een ander programma gaat. Je
+  kunt reeksen zelf maken of uit een pakket overnemen.
 - Snelkiesnummers en sms-standaardteksten staan nu, net als de Belactie,
   in het Windows-register in plaats van op OneDrive. Bij een
   OneDrive-storing werken bellen, snelkiesnummers en sms met

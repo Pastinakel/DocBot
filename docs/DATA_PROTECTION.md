@@ -70,6 +70,7 @@ Afhankelijk van het releasekanaal staan deze bestanden onder
 | `settings.ini` | Instellingen, installatie-ID en gebruikstellers | Installatie-ID en gebruiksstatus van een medewerker/installatie |
 | `hotstrings.json` | Persoonlijke afkortingen en vervangteksten | Mogelijke persoonsgegevens van de medewerker, zoals naam, telefoonnummer of e-mailadres; klinische tekst is generiek en niet patiëntgebonden |
 | `package-settings.json` | Pakketstatussen en conflictkeuzes | Normaal geen directe persoonsgegevens |
+| `toetsreeksen.json` | Toetsreeksen: naam, sneltoets, programmanaam van de gekozen applicatie (bijv. `winword.exe`), toetsstappen, pauze en actiefstatus (§3.4b) | Normaal geen persoonsgegevens; de naam is vrije tekst van de medewerker en is niet bedoeld voor patiëntgegevens |
 | `speeddial.json` (alleen tot de eenmalige overzetting naar het register, §2.2b) | Namen, nummers en actiefstatus | Persoons-, medewerker- of organisatienummers |
 | `telefonie-backup.json` | Reservekopie van de telefonie-instellingen uit het register (§2.2b): Belactie, gekozen SMS-pagina, snelkiesnummers en standaardteksten per SMS-pagina | Zelfde als bij snelkiesnummers en SMS-standaardteksten hieronder |
 | `sms-default-texts.json` (alleen tot de eenmalige overzetting naar het register, §2.2b) | Door de medewerker ingestelde standaardtekst per SMS-pagina | Vrije tekst; kan persoonsgegevens van de medewerker bevatten (zoals naam of contactgegevens in een vaste afsluiting), niet bedoeld voor patiëntidentificerende inhoud (zie §3.3) |
@@ -418,6 +419,31 @@ OneDrive-profiel en back-ups, moment en wijze van definitieve verwijdering na
 uitdiensttreding, herbeoordeling van toegang bij functiewijziging,
 inhoudseigenaarschap van medische pakketten en toepasselijke grondslag voor
 eventuele medewerkergegevens.
+
+### 3.4b Toetsreeksen
+
+Een toetsreeks speelt op een sneltoets van de medewerker een vaste reeks
+toetsen af in één, door de medewerker gekozen applicatie
+(`docs/DECISIONS.md` D-081). Hiervoor geldt:
+
+- DocBot leest geen scherminhoud, venstertitels, dossiergegevens of
+  klembordinhoud uit de applicatie en verzendt niets naar buiten. Er
+  ontstaat geen nieuwe gegevensstroom en geen nieuwe ontvanger.
+- Opgeslagen wordt alleen wat de medewerker zelf instelt, in
+  `toetsreeksen.json` in de gebruikersmap (§2.2): naam, sneltoets,
+  programmanaam van de applicatie, toetsstappen, pauze en actiefstatus. Er
+  wordt geen venstertitel bewaard, omdat die patiëntgegevens kan bevatten.
+- Bij het kiezen van de applicatie toont DocBot de programmanamen van de
+  geopende vensters. Venstertitels worden daarbij alleen gebruikt om lege
+  hulpvensters over te slaan en worden niet bewaard of gelogd.
+- Het standaardlog vermeldt per afgespeelde reeks alleen de interne ID, de
+  programmanaam en het aantal stappen, en waarom een reeks eventueel werd
+  gestopt of overgeslagen. Namen van reeksen en toetsstappen worden niet
+  gelogd.
+- Telemetrie verandert niet: toetsreeksen worden niet geteld of verzonden.
+
+De voorgedefinieerde reeksen in `packages/toetsreeksen.json` bevatten geen
+persoonsgegevens.
 
 ### 3.5 Snelkiesnummers en instellingen
 
