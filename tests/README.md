@@ -29,7 +29,12 @@ logica zonder bestands-I/O, GUI of netwerk:
   onherkende inhoud), zie `docs/DECISIONS.md` D-062;
 - de herkenning van genegeerde klembordbronnen
   `MatchIgnoredClipboardSource()` (TeleQ als actieve Edge-tab, andere tabs
-  en processen niet), zie `docs/DECISIONS.md` D-072.
+  en processen niet), zie `docs/DECISIONS.md` D-072;
+- de pure logica van toetsreeksen: stappen omzetten
+  (`ParseKeySequenceStep()`/`ParseKeySequenceSteps()`), sneltoetsen
+  normaliseren en controleren, programmanamen, items normaliseren en de
+  bibliotheek `packages/toetsreeksen.json` inlezen, zie
+  `docs/DECISIONS.md` D-081.
 
 Zie `docs/MIGRATIONS.md` voor het volledige migratieoverzicht per
 opslagformaat en de betekenis van "idempotent" in deze context.

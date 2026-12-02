@@ -16,7 +16,9 @@ telefoonnummers op het Windows-klembord technisch te herkennen en te
 normaliseren. Afhankelijk van de gebruikersinstelling kan DocBot een herkend
 nummer doorgeven aan een geconfigureerde interne telefoniedienst of invullen
 in een geconfigureerde SMS-webapplicatie. DocBot verzendt zelf geen
-SMS-berichten.
+SMS-berichten. Daarnaast kan de gebruiker met toetsreeksen een vaste reeks
+toetsaanslagen op één sneltoets laten afspelen in een zelf gekozen
+applicatie, om repetitieve bediening te vereenvoudigen.
 
 DocBot is ontstaan vanuit behoeften in een ziekenhuisomgeving en wordt daar
 ook toegepast. De software heeft geen beoogd medisch doel: zij verricht geen
@@ -46,6 +48,9 @@ DocBot verwerkt als functionele invoer:
 
 - door de gebruiker geconfigureerde of geselecteerde hotstrings;
 - ingeschakelde hotstrings uit meegeleverde pakketten;
+- door de gebruiker ingestelde toetsreeksen: een sneltoets, de programmanaam
+  van de applicatie waarin de reeks werkt en een vaste reeks toetsen, zelf
+  gemaakt of als kopie overgenomen uit een meegeleverd pakket;
 - telefoonnummers die op het Windows-klembord worden geplaatst, behalve
   nummers die worden gekopieerd terwijl TeleQ het actieve venster is: die
   zijn bedoeld om een patiënt in HiX op te zoeken en worden genegeerd;
@@ -66,6 +71,10 @@ optionele telemetrie wel en niet verzendt.
 DocBot kan:
 
 - tekst in de actieve applicatie invoegen;
+- op een sneltoets van de gebruiker een vaste, door de gebruiker ingestelde
+  reeks toetsaanslagen naar de door de gebruiker gekozen applicatie sturen,
+  bijvoorbeeld om in een dossierapplicatie naar het volgende stuk te gaan en
+  panelen te openen;
 - een telefoonnummer aan een geconfigureerde interne telefoniedienst
   doorgeven;
 - een telefoonnummer in een geconfigureerde SMS-webapplicatie invullen;
@@ -88,6 +97,9 @@ zonder voor iedere tussenstap afzonderlijk toestemming te vragen:
 - bij de instelling `Direct bellen` een herkend nummer zonder aanvullende
   bevestiging aan de telefoniedienst doorgeven;
 - een ingevoerde hotstringtrigger automatisch vervangen;
+- na een sneltoets van de gebruiker de stappen van een toetsreeks achter
+  elkaar afspelen, uitsluitend zolang de gekozen applicatie het actieve
+  venster is; DocBot stopt de reeks als een andere applicatie actief wordt;
 - afhankelijk van de gekozen SMS-actie een Edge-venster of -tab selecteren en
   daar het telefoonnummer invullen;
 - telefonieserverevents verwerken en de gebruikersinterface bijwerken;
@@ -114,6 +126,12 @@ medische beslissing en verzendt geen SMS-bericht zelfstandig.
   externe diensten, de bereikbaarheid daarvan en de beheerde werkplekomgeving.
 - Hotstringuitvoer gaat naar de applicatie en het veld die op dat moment actief
   zijn.
+- DocBot weet niet wat de toetsen van een toetsreeks in de gekozen applicatie
+  doen en leest daar niets uit. De gebruiker stelt de reeks in, controleert
+  het effect en start iedere reeks zelf met de sneltoets. Toetsreeksen zijn
+  bedoeld om repetitieve navigatie te vereenvoudigen, zoals het openen van
+  schermen en panelen; de meegeleverde reeksen accorderen, ondertekenen of
+  verzenden niets.
 
 ## 8. Uitgesloten medische toepassingen
 

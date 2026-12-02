@@ -762,6 +762,28 @@ At minimum, validate the following on the managed Windows environment and, where
 
 ---
 
+## P1 — Validate key sequences on Windows (D-081, open)
+
+Implemented on `claude/project-thread-pihej2` (`2.5-toetsreeksen.1`), not
+yet run on Windows. Check before merging to `develop`:
+
+- [ ] `/Validate` and `--selftest` pass (new key-sequence self-tests).
+- [ ] Sidebar shows the new Toetsreeksen page; Afsluiten still fits above the
+      separator.
+- [ ] Add/edit/delete a sequence; the Hotkey control accepts Alt+Shift+V;
+      the application list shows open programs.
+- [ ] In HiX: Alt+Shift+V plays Shift+Esc, Down, Alt+V, Alt+Q correctly, with
+      the default 150 ms pause; no Alt menu flicker after releasing the keys.
+- [ ] The hotkey does nothing in other applications (normal Alt+Shift+V
+      behaviour there).
+- [ ] Switching to another application mid-sequence stops it with a
+      notification.
+- [ ] HiX's real process name, and whether HiX runs locally or through a
+      remote-app client in production (D-081 consequence).
+- [ ] "Uit pakket..." adopts the HiX example and opens the editor.
+
+---
+
 ## P1 — Telephony COM-request hang: timeout attempt reverted, cookie-propagation fix still needed (open)
 
 Filed 2026-09-10 from a standard log with two same-pattern incidents (09:48

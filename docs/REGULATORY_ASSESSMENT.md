@@ -180,6 +180,33 @@ patiëntdossier en leidt geen klinische conclusie af. De gebruiker kiest de
 hotstring; DocBot voert de bijbehorende vaste of door de gebruiker gemaakte
 tekst uit in het actieve venster.
 
+### 5.2b Toetsreeksen
+
+Sinds 2.5 kan een gebruiker een toetsreeks instellen: een sneltoets
+(minstens Ctrl of Alt), de programmanaam van één applicatie en een vaste
+reeks toetsen, bijvoorbeeld Shift+Esc, Pijl omlaag, Alt+V, Alt+Q om in een
+dossierapplicatie naar het volgende stuk te gaan en panelen te openen. Een
+voorgedefinieerde reeks uit `packages/toetsreeksen.json` wordt als kopie
+overgenomen; de gebruiker kiest of bevestigt zelf sneltoets en applicatie
+(`docs/DECISIONS.md` D-081).
+
+DocBot speelt de reeks alleen af nadat de gebruiker de sneltoets heeft
+ingedrukt én losgelaten, alleen zolang de gekozen applicatie het actieve
+venster is, en stopt zodra een andere applicatie actief wordt. DocBot leest
+daarbij geen scherminhoud, venstertitels of dossiergegevens, gebruikt het
+klembord niet en voegt geen eigen inhoud toe. Functioneel is dit dezelfde
+soort uitvoer als de bestaande toetsenmodus van hotstrings (§5.2): vaste,
+door de gebruiker gekozen toetsen in het actieve venster.
+
+Een toetsreeks kan in een dossierapplicatie in principe iedere handeling
+uitvoeren die met het toetsenbord bereikbaar is. DocBot bepaalt niet welke
+handeling dat is en neemt geen beslissing over de inhoud; die keuze en de
+controle blijven bij de gebruiker (`docs/INTENDED_PURPOSE.md` §7). De
+meegeleverde reeksen openen alleen schermen en panelen en accorderen,
+ondertekenen of verzenden niets. Een meegeleverde reeks die dat wel zou
+doen, is een wijziging van klinische pakketinhoud en valt onder de
+herbeoordeling in §8.3.
+
 ### 5.3 Medische pakketinhoud
 
 De meegeleverde pakketten bevatten teksten met medische betekenis. Voorbeelden:
@@ -351,6 +378,7 @@ nummerinvulling aan DocBot toegerekend.
 | Niets doen, bevestigen, direct bellen of keuze tonen | Instellingsafhankelijke communicatieregel | Nee |
 | Hotstringconflicten en pakketprioriteit oplossen | Bepaalt welke vaste tekst aan een gekozen trigger is gekoppeld | Niet op zichzelf; de tekst kan klinisch relevant zijn |
 | Uitvoermethode voor hotstring kiezen | Normale tekst, `SendText()` of toetsenmodus | Nee |
+| Toetsreeks afspelen op een sneltoets van de gebruiker (D-081) | Speelt vaste, door de gebruiker ingestelde toetsen af in de door de gebruiker gekozen applicatie; alleen zolang die applicatie actief is, stopt bij een andere applicatie | Nee — DocBot leest niets uit de applicatie en kiest geen inhoud; de gebruiker bepaalt reeks, applicatie en moment |
 | Datum en tijd vervangen | Tekstgeneratie | Nee |
 | Telefonieserverevents verwerken | Operationele status en meldingen | Nee |
 | Edge-tab activeren en SMS-veld vullen | Communicatieondersteuning | Nee |
