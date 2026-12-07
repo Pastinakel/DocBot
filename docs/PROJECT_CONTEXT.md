@@ -46,15 +46,26 @@ Windows.
 
 ## 3. Branch and release status at handover
 
-Repository state checked on 2026-09-04, but `release/2.4-rc`
-is released aslready:
+Repository state checked on 2026-11-13: the 2.5 release candidate is in
+progress.
 
-- `main` is the production line and represents stable **DocBot 2.4**, merged
-  from `release/2.4-rc` via PR #70 and tagged `v2.4` on the stable release
-  commit. No further work is expected on `main` outside an explicitly
-  requested hotfix. Verify the exact merge commit and tag against `git log`/
-  `git tag` before citing it elsewhere — this section does not repeat that
-  hash so it cannot go stale if it is ever re-derived (e.g. after a hotfix).
+- `release/2.5-rc` was branched from `develop` on 2026-11-13 and starts at
+  `AppVersion = 2.5-rc.1`. Only bugfixes, documentation and release
+  preparation go onto this branch; new features wait for 2.6. Each commit
+  that changes `DocBot.ahk` raises `rc.N` by one. It also contains the
+  `main`-only `packages/anest.json` spelling fix (PR #90), so the eventual
+  merge into `main` does not drop it.
+- The README changelog is finalized for 2.5 (2.4.1/2.4.2 collapsed into one
+  entry, `### 2.5 — Huidige stabiele release`). Before the stable 2.5
+  release: a final Windows test of the last RC build (`--selftest` plus a
+  functional telephony/registry check, with only one DocBot running), then
+  `AppVersion = 2.5`, a PR to `main`, the `v2.5` tag and bringing the
+  release fixes back into `develop`.
+- `main` is the production line and represents stable **DocBot 2.4.2**
+  (2.4 plus the "mvg" hotfixes, tagged `v2.4`; 2.4.1/2.4.2 carry no tag).
+  No further work is expected on `main` outside an explicitly requested
+  hotfix. Verify merge commits and tags against `git log`/`git tag`.
+
 - `release/2.4-rc` is the historical release branch for 2.4; expect it to be
   deleted after merging, no further work on it. The full 2.4 feature/fix set
   is recorded in the README `### 2.4 — Huidige stabiele release` changelog
@@ -126,6 +137,7 @@ before declaring a change complete, not just source review.
 - Event polling is chained: the next poll starts after the previous request finishes. Do not restore a fixed-interval overlapping poll timer.
 - Clipboard detection supports Dutch external numbers and a deliberately separate path for internal four-digit numbers.
 - Reading the clipboard on a detected sequence-number change is deliberately delayed and retried (`ReadClipboardTextSafely()`), and the result is discarded if the sequence number changed again during that wait. Reading immediately can make another application's own multi-step clipboard write fail (observed as a clipboard error in HiX) or attach stale content to the earlier detection (`docs/DECISIONS.md` D-066). Do not remove the delay/retry or the staleness check to "simplify" this path.
+- A number copied while TeleQ (the Edge-based call-answering application) is the foreground window is ignored entirely — no dialog, no call, no toast — because staff copy it to search the patient in HiX, not to call back (`docs/DECISIONS.md` D-072). Recognition is by foreground process (`msedge.exe`) and window title (`ClipboardIgnoredSources` in `DocBot.ahk`), sampled when the clipboard change is noticed.
 
 ### 4.4 Call action and SMS assistance
 
@@ -144,7 +156,7 @@ Requirements for the SMS path:
 - First try to activate the matching Edge window/tab; UI Automation is the main background-tab/fill mechanism.
 - JavaScript is only a fallback, not the primary implementation.
 - DocBot fills the telephone number but does not send the SMS. Final checking and sending stay with the user.
-- An `SmsCallAction` may optionally set `TextFieldId`, the field id of a second, message-body field on the same SMS page. Where set, and where the user has configured a default text for that page's `Title` on Instellingen (`sms-default-texts.json`), DocBot best-effort-fills that field too, right after the phone-number fill succeeds — a failed text fill never turns an otherwise-successful SMS action into a reported failure, and is only logged.
+- An `SmsCallAction` may optionally set `TextFieldId`, the field id of a second, message-body field on the same SMS page. Where set, and where the user has configured a default text for that page's `Title` on Instellingen (registry `SmsDefaultTexts`, formerly `sms-default-texts.json`; D-078), DocBot best-effort-fills that field too, right after the phone-number fill succeeds — a failed text fill never turns an otherwise-successful SMS action into a reported failure, and is only logged.
 - The default-text field on Instellingen is multiline and preserves real newlines (hard Enters), reusing the same control already used for the multiline hotstring Replacement editor.
 - The cancel/SMS/call dialog is keyboard-operable with left/right plus Enter and must paint its initial visual selection correctly.
 - Only one call-action dialog (confirmation, or the cancel/SMS/call choice) may be open at a time. A newer clipboard-detected number always closes a still-open older dialog first — with a short notification — regardless of which action the new number then triggers (a new dialog, an immediate call, or no action). Do not reintroduce stacking dialogs by adding a new outcome path that skips this close step. The one exception: a repeat detection of the exact same number while its own dialog is still open is treated as a duplicate (e.g. Windows Clipboard History re-touching the clipboard) and ignored, instead of closing and reopening an identical dialog.
@@ -183,8 +195,10 @@ Key user files include:
 - `settings.ini`;
 - `hotstrings.json`;
 - `package-settings.json`;
-- `speeddial.json`;
-- `sms-default-texts.json`.
+- `speeddial.json` and `sms-default-texts.json` only until their one-time
+  migration to the registry (`SpeedDial`/`SmsDefaultTexts` under
+  `HKCU\Software\DocBot`, D-078), together with `CallAction`/
+  `SmsCallActionTitle` (D-075) and `SessionCookie` (D-068).
 
 Debug logging lives under LocalAppData, not the Documents profile.
 

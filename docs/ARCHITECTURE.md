@@ -118,7 +118,9 @@ The current startup flow in `DocBot.ahk` is approximately:
     once storage finishes loading can still appear that session;
 12. register Windows messages and exit handler;
 13. show GUI and apply custom visual rendering;
-14. start clipboard polling (suppressed while degraded — §7.4/D-064);
+14. start clipboard polling (while degraded, a recognized number follows the
+    call action from the registry, or opens the call-confirmation dialog if
+    that is not known yet — §7.4/D-074/D-075);
 15. start registration-button countdown timer;
 16. request telephony registration and start chained event polling —
     unaffected by user-data availability throughout;
@@ -209,13 +211,41 @@ Primary persisted state:
 
 ```text
 settings.ini             application settings + telemetry ID/counters
+                         (not the call action; see below)
 hotstrings.json          personal hotstrings
 package-settings.json    package enabled/disabled/conflict choices
-speeddial.json           speed-dial entries
-sms-default-texts.json   default SMS message text per configured SMS page
+speeddial.json           (until migrated) speed-dial entries -> registry
+sms-default-texts.json   (until migrated) SMS default texts -> registry
+telefonie-backup.json    backup of the four telephony registry values (D-079)
 ```
 
 Storage routines use defensive patterns such as `.bak`, temporary files, validation, and replacement where implemented.
+
+Registry (`HKCU\Software\DocBot`, `DocBot-test`, `DocBot-dev` via
+`GetUserRegistryKey()`; roams with the user via Ivanti):
+
+```text
+SessionCookie            telephony session cookie (D-068)
+CallAction               call action 0-3 (D-075)
+SmsCallActionTitle       chosen SMS page title (D-075)
+SpeedDial                speed-dial document {schemaVersion, entries} (D-078)
+SmsDefaultTexts          SMS default-text document {schemaVersion, items} (D-078)
+```
+
+`SpeedDial`/`SmsDefaultTexts` are loaded by their storage loaders straight
+from the registry, so they are normally available during degraded mode too;
+the Telefonie page, the tray speed dials and the Instellingen SMS card are
+gated per loader (`hide-until-loader:<name>`), not on `StorageAllReady`.
+Each is migrated once from its old file (then deleted) and seeded into new
+profiles (`SeedTelephonyRegistrySettings()`). A OneDrive backup,
+`telefonie-backup.json`, is written after every change once all four values
+are loaded and restores any missing registry value first, e.g. after a reset
+of the Ivanti personalization (D-079).
+
+`CallAction`/`SmsCallActionTitle` are read at global initialization, before
+the storage loaders, so the user's own call action applies during degraded
+mode. They are migrated once from `settings.ini` by `LoadAppSettings()` and
+copied from the seed profile when a new profile is bootstrapped (D-075).
 
 ### 7.3 LocalAppData
 
@@ -263,10 +293,14 @@ startup. This is handled uniformly, not per-loader:
   itself does not depend on any of these loaders); Telefonie/Hotstrings/
   Instellingen show only the banner, with their entire normal content —
   save buttons included — hidden rather than disabled; the sidebar's
-  "Telefonie:"/"Tekst vervangen:" dots show a neutral "Laden…" state; the
+  "Tekst vervangen:" dot shows a neutral "Laden…" state and the
+  "Telefonie:" dot shows "Beperkt" when linked or "Niet gekoppeld" (D-074); the
   tray menu's "Belactie"/"Tekstvervanging" items are disabled; a
-  recognized clipboard number shows a one-off toast instead of acting on
-  not-yet-reliable settings. See D-064 for the full reasoning, including
+  recognized clipboard number follows the call action from the registry
+  (D-075), or opens the call-confirmation dialog when that is not known yet
+  (D-074, which replaced D-064's toast); the tray "Belactie" submenu and
+  the Overzicht "Belactie" card are always available, with the banner below
+  the card; a choice there goes straight to the registry (D-076). See D-064 for the full reasoning, including
   why this is hide-not-dim and all-or-nothing rather than per-feature.
 - `ShowPage()` gained a per-control `_degradedGate` property so gated
   controls stay hidden across page navigation — its pre-existing
@@ -408,6 +442,102 @@ When a user edits or saves a package item as personal, the application writes a 
   `Telephony.BaseUrl`, so every request built from `IPTConfig["URL"]`
   inherits that guarantee without a separate per-call check
   (`docs/DECISIONS.md` D-043).
+- `IPTConfig["ComObject"]` is `Msxml2.ServerXMLHTTP.6.0`, chosen after two
+  other variants were ruled out on real Windows tests: `Msxml2.XMLHTTP.6.0`
+  (the long-standing default) has no timeout mechanism at all, so a genuine
+  hang on `.Send()` throws no exception and leaves DocBot's UI thread stuck
+  — the confirmed root cause of repeated field reports of multi-minute
+  freezes during registering/polling/dialing. `WinHttp.WinHttpRequest.5.1`
+  also supports `SetTimeouts()`, but does not expose the scriptable
+  `onreadystatechange` property that `Msxml2.XMLHTTP.6.0`/
+  `Msxml2.ServerXMLHTTP.6.0` share; setting it throws (`This value of type
+  "WinHttpRequest" has no property named "onreadystatechange"`), confirmed
+  by a real Windows crash. Its real async events
+  (`OnResponseDataAvailable`/`OnResponseFinished`/`OnError`) turned out not
+  to bind reliably from AHK v2 either — plain property assignment on those
+  names crashes the same way, and `ComObjConnect()` relies on
+  `IProvideClassInfo`/`IDispatch`, which `WinHttpRequest`'s event interface
+  does not implement, per the AHK community's own reports. Two separate
+  Windows crashes on this branch confirmed both failure modes before it
+  was ruled out. `ServerXMLHTTP` supports `SetTimeouts()` and keeps the
+  same `onreadystatechange` mechanism as the original `XMLHTTP`, so no
+  event-binding rework was needed for it. Its one known gap — not sharing
+  cookies between separate COM object instances, which broke registration
+  the first time this ComObject was tried — is closed by the explicit
+  cookie propagation described below, independent of which COM object
+  instance handles a given call. See `docs/DECISIONS.md` D-067.
+- `ApplyIPTTimeouts(request, timeouts)` calls `request.SetTimeouts(...)`
+  (wrapped in try/catch, since older/other COM variants may not implement
+  it) with `IPTConfig["RequestTimeoutsMs"]` for register/dial calls and the
+  more generous `IPTConfig["PollTimeoutsMs"]` for the long-poll, whose
+  receive timeout must stay well above the server's normal long-poll
+  duration to avoid cutting off a legitimate wait for the next event.
+- `LogIPTResponseHeaders(label, request)` logs `request.getAllResponseHeaders()`
+  from all three response handlers — nothing logged response headers
+  before this, only `.status`/`.ResponseText` — scrubbed in the always-on
+  standard log the same way response bodies/full URLs already are, real
+  values only in the opt-in extended log. This confirmed a session cookie
+  (`JDMWEBCOOKIE`, refreshed on every response) on `AllocNumber.xml`/
+  `GetEvent.xml` — see D-067.
+- `IPTSessionCookie` (global) holds that cookie as a plain `name=value`
+  string, captured by `CaptureIPTSessionCookie(request)` after every
+  response and resent via `SetRequestHeader("Cookie", ...)` on every
+  subsequent request, independent of which COM object instance handles
+  it. Deliberately not solved via reusing one persistent COM object
+  instance instead: `IPT_register()` and `IPT_poller()` can be in flight
+  concurrently, and one object can't serve two concurrent async calls —
+  see D-067. `LogIPTRequestHeaders(label)` logs everything DocBot itself
+  explicitly sets (`Accept-Language`, the `IPTLegacyClientHeaders` below,
+  `Cookie`) — none of the IPT COM objects expose a way to read back
+  automatically-added headers, so this still cannot show anything beyond
+  what DocBot sets itself. D-067 left open whether Windows-integrated
+  (NTLM) authentication plays into the separately-durable phone-link
+  mechanism; D-069 answered that with a packet capture showing no
+  `Authorization` header on the stable build's requests — it is not NTLM.
+- `IPTSessionCookie` is persisted to `HKCU\Software\DocBot` (or
+  `DocBot-test`/`DocBot-dev`, mirroring `UserDataDir`'s per-channel split)
+  rather than `settings.ini`, so an existing phone link survives a DocBot
+  restart, crash, or Windows restart — empirically confirmed with
+  `tests/CookiePersistenceProbe.ahk` (see D-068). `LoadPersistedIPTSessionCookie()`
+  runs once at global-initialization time via a plain `RegRead()`, ungated:
+  unlike a `%MyDocuments%` file that can be an unhydrated OneDrive
+  placeholder at startup, `HKCU` loads synchronously with the Windows
+  profile before `OneDrive.exe` itself runs, so there's no "not yet
+  available" state to guard registering/polling/refreshing/dialing
+  against. `SavePersistedIPTSessionCookie()` is called from
+  `CaptureIPTSessionCookie()` only when the value actually changes, since
+  the server sends the same cookie value on nearly every response.
+- `IPTPollInFlight` (global) guards `IPT_poller()`/`IPT_PollResponse()`
+  against a real concurrency bug found on Windows: `ServerXMLHTTP`'s
+  `onreadystatechange` can fire twice for one completed response, and
+  without this flag both firings would reschedule `IPT_poller()`,
+  producing two overlapping polls that clobber the single global
+  `IPTPollRequest`. `IPT_poller()` won't start a new poll while the flag
+  is set; `IPT_PollResponse()` clears it on the first `readyState == 4`
+  firing and returns immediately on any later one. Both functions run
+  `Critical` so a timer tick or overlapping COM callback can't interleave
+  with their handling of the shared global and flag. `IPT_PollResponse()`'s
+  full body also runs inside a `try`/`catch` now (previously only the
+  XML-parsing sub-block was protected): any COM-level failure while
+  reading the response still reaches the tail-end reschedule instead of
+  silently and permanently stopping the poll chain. Scoped to the poller
+  only — `IPT_RegisterResponse()`/`IPT_DialResponse()` already had
+  try/catch protection, and neither `IPT_register()` nor
+  `IPT_callNumber()` self-chains the way `IPT_poller()` does, so they
+  lack the repeated-firing window that exposed this bug. See
+  `docs/DECISIONS.md` D-067.
+- `IPTLegacyClientHeaders` (global map) and `ApplyIPTLegacyHeaders(request)`
+  add `Accept-Encoding`, `Cache-Control`, `UA-CPU`, and `User-Agent` to
+  every telephony request, copied from what `Msxml2.XMLHTTP.6.0`/WinInet
+  (the stable build) sends automatically and `Msxml2.ServerXMLHTTP.6.0`/
+  WinHTTP (the current `ComObject`) does not. The telephony server (a
+  legacy JDM-style middleware) was found, via a Fiddler packet comparison,
+  to key its fast session-reconciliation path on these headers rather than
+  the cookie alone — without them, an existing link was still recognized,
+  but noticeably slower and less consistently than the stable build. See
+  `docs/DECISIONS.md` D-069, including the known limitation that these
+  values are a static copy from one Windows test machine rather than
+  something derived per-machine.
 
 ### 11.2 Request lifecycle
 
@@ -418,10 +548,15 @@ Core flows:
 ```text
 IPT_register()
   -> request registration/link information
+  -> Send() failed (caught, logged with elapsed ms, flushed immediately —
+       D-067): notify failure, stop here; poll chain is not (re)started
   -> update registration UI/state
 
 IPT_poller()
   -> issue one long/event poll
+  -> Send() failed (caught, logged with elapsed ms, flushed immediately —
+       D-067): reschedule the next poll anyway (same as a received
+       response, error or not) so the chain never silently stops
   -> IPT_PollResponse()
   -> process event/state
   -> schedule/start next poll after completion
@@ -430,8 +565,20 @@ IPT_callNumber()
   -> normalize/validate number
   -> ensure linked phone unless this is the linking call
   -> issue dial request
+  -> Send() failed (caught, logged with elapsed ms, flushed immediately —
+       D-067): notify failure, stop here
   -> update diagnostics/telemetry where appropriate
 ```
+
+Every `Send()` call above is wrapped so a failure is caught and logged
+with how long it took, and every outgoing-request log line is flushed
+immediately rather than left in `DebugLog()`'s normal buffer — see D-067.
+This only catches a `Send()` that throws; none of the three calls has an
+explicit timeout currently (see §11.1), so `Send()` itself can still block
+indefinitely with nothing to catch and nothing on disk to show it
+happened. The diagnostic logging exists precisely so the *next* incident
+is distinguishable from "returned fine, something else hung" — it does
+not by itself bound how long `Send()` can take.
 
 The event loop is chained rather than a fixed periodic timer to avoid overlapping long polls.
 
@@ -440,6 +587,7 @@ Clipboard-triggered dialing is a separate entry path into the same call gate:
 ```text
 ClipBoardPoller()
   -> detect a clipboard sequence-number change
+  -> capture the foreground window (process + title) right away
   -> read the clipboard content with a short delay and a few retries
        (ReadClipboardTextSafely(); reading immediately on the raw sequence-
        number change could make another application's own multi-step
@@ -450,6 +598,9 @@ ClipBoardPoller()
        the by-then-settled content in a clean round
   -> normalize (external Dutch number / internal four-digit number)
   -> no match: ignore
+  -> foreground window matches ClipboardIgnoredSources (TeleQ in Edge):
+       ignore entirely — no toast, no dialog, an open dialog for another
+       number stays open (docs/DECISIONS.md D-072)
   -> a dialog is already open for this exact number: ignore as a duplicate
        detection (e.g. Windows Clipboard History re-touching the clipboard,
        or a source that writes the clipboard in more than one step)
@@ -506,7 +657,7 @@ Flow:
 6. locate the telephone input through UIA and fill it;
 7. JavaScript fallback may be used if UIA cannot complete the field operation;
 8. if `TextFieldId` is configured for this page and a non-empty default text
-   is stored for its `Title` in `sms-default-texts.json`, best-effort fill
+   is stored for its `Title` (registry `SmsDefaultTexts`, D-078), best-effort fill
    that field the same way (UIA first, JavaScript fallback); a failure here
    never turns an already-successful phone-number fill into a failed SMS
    action, it is only logged;
@@ -515,11 +666,11 @@ Flow:
 This preserves a deliberate human-in-the-loop safety boundary — the
 default-text fill only pre-populates a field, it never submits anything.
 
-### 12.1 SMS default text (`sms-default-texts.json`)
+### 12.1 SMS default text (registry `SmsDefaultTexts`, formerly `sms-default-texts.json`)
 
 The end user, not the local-configuration owner, sets the default message
 text per SMS page, on the Instellingen page next to the existing SMS-page
-selector. Storage follows the same pattern as `speeddial.json` (§7.2,
+selector. Storage follows the same pattern as the speed dials (§7.2,
 `docs/MIGRATIONS.md`): a `schemaVersion` plus an array of
 `{Title, DefaultText}` items, keyed by `Title` (case-insensitive, matching
 `FindSmsCallActionIndexByTitle()`). Unlike `package-settings.json`, loading
@@ -531,7 +682,7 @@ misconfiguration).
 While the Instellingen page is open, switching the SMS-page dropdown keeps
 any not-yet-saved text for every page visited in that session in memory
 (never written to disk); the existing single "Opslaan" button is what
-persists everything to `sms-default-texts.json`, consistent with how the
+persists everything to the registry, consistent with how the
 rest of that page already behaves (no per-field autosave).
 
 The multiline field itself reuses the existing `AddRoundedEditGroup(...,

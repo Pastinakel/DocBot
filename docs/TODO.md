@@ -1,6 +1,6 @@
 # DocBot — TODO
 
-_Last updated: 2026-09-03. This file is a handover backlog, not a promise that every lower-priority idea must be implemented. Re-check repository/PR state before acting._
+_Last updated: 2026-10-01 (ninth update, closed the explicit-unlink investigation as D-071; a password-storage-for-autofill item was filed, explored, and then withdrawn by the project owner the same day). This file is a handover backlog, not a promise that every lower-priority idea must be implemented. Re-check repository/PR state before acting._
 
 ## Priority legend
 
@@ -10,6 +10,48 @@ _Last updated: 2026-09-03. This file is a handover backlog, not a promise that e
 - **P3** — low-priority polish; correct as filed, but narrow-impact or
   cosmetic enough that it can sit indefinitely without hurting the
   project. Pick up opportunistically, not on a schedule.
+
+---
+
+## P1 — Telephony shows "Geen / Geen" after startup until a manual refresh (2.5 RC, fixed on `claude/telefonie-event-log`)
+
+Reported 2026-11-13 while testing the 2.5 release candidate (log taken from a
+`2.5-dev-7` build with identical telephony code). With a persisted session
+cookie (D-068) the link itself survives a restart, but after startup the
+Overzicht card shows no extension and no koppelnummer, and the sidebar says
+"Niet gekoppeld", until the user clicks Verversen.
+
+Findings from the standard log:
+
+- The poll chain does not stop (no `StopEventLoop`): `GetEvent.xml` keeps
+  returning roughly every 5 seconds, so the "chain stopped at startup"
+  hypothesis is ruled out.
+- The first `GetEvent.xml` is sent and answered before the `AllocNumber.xml`
+  response arrives; the second poll returns after ~1.2 s, likely a real
+  event, yet the display stays empty.
+- The `AllocNumber.xml` response is processed three times (duplicate
+  `onreadystatechange` firing, which the poller already guards against via
+  `IPTPollInFlight`, but `IPT_RegisterResponse()` does not). Harmless noise.
+
+### Next step
+
+- [x] Standard-log diagnostics on `claude/telefonie-event-log`: every
+  non-keep-alive event is logged as `Telefonie-event` with its name, message
+  length, digit-run lengths, whether the extension (4 digits) and koppelnummer
+  (7 digits) patterns matched, and the resulting state, without message text.
+- [x] Re-tested with `2.5-telefonie-event-log.1`: the two real events right
+  after startup (227 and 91 characters) arrive with status 200, but
+  `responseXML` has no document element, so they are silently dropped;
+  later keep-alives parse fine. Not an ordering problem and not the number
+  pattern: the events never reach `ParsePhoneNumbersFromMessage()`.
+  Likely related to the `Msxml2.ServerXMLHTTP.6.0` switch (D-067), whose
+  `responseXML` depends on the response `Content-Type` and encoding.
+- [x] Fix in `2.5-telefonie-event-log.2`: `GetIPTEventRoot()` falls back to
+  parsing `ResponseText` with `Msxml2.DOMDocument.6.0`, and retries without
+  the XML declaration; the standard log records `Content-Type`,
+  `Content-Encoding` and the MSXML parse error when that is needed.
+- [x] Windows validation (2026-11-13, production telephony server): the
+  number is visible right after startup, without Verversen.
 
 ---
 
@@ -169,6 +211,61 @@ data behavior, so it needs explicit project-owner sign-off separately from
 the rest of this proposal before implementation.
 
 ### Degraded mode: block functionality visibly, not startup
+
+> **Update (D-074):** the clipboard-number toast described below has been
+> replaced: during degraded mode a recognized number now always opens the
+> call-confirmation dialog. Open: validate on Windows with the
+> locked-profile test from the D-064 validation notes — external number,
+> internal 4-digit number, a TeleQ-copied number (must stay ignored),
+> copying the same number twice, and the degraded-to-ready transition with
+> the dialog still open.
+>
+> **Update (D-075):** the call action now lives in the registry. Also
+> validate: the one-time migration from `settings.ini` (including a legacy
+> `AutoCall`/`DirectCall` file) and removal of the old keys; degraded mode
+> with a known call action (own action applies, tray Belactie enabled,
+> Overzicht Belactie card visible with the banner below it and changeable,
+> sidebar "Inactief"/"Beperkt"); the call action becoming known mid-episode
+> (only the banner/card swap, no other content appears); degraded mode on the first start after
+> the update (confirmation-dialog fallback); bootstrapping `DocBot-test`/
+> `DocBot-dev` copies the registry values; that closing DocBot while
+> degraded no longer writes `settings.ini`/`hotstrings.json`; and that the
+> values really roam to another workstation via Ivanti.
+>
+> **Update (D-076):** the compiled `2.5-dev.6` test showed the call action
+> could not be changed during an outage on the first start after the update.
+> Validate on Windows: with an empty registry and an unreadable
+> `settings.ini`, the Overzicht Belactie card shows "Bellen na bevestiging"
+> and the tray Belactie submenu is enabled; choosing another call action
+> applies immediately (clipboard and sidebar), survives a restart during the
+> outage, and once `settings.ini` loads the registry value wins and the old
+> `[Features]` keys are removed.
+>
+> **Update (D-077):** also validate an SMS action during degraded mode on a
+> page with `TextFieldId`: the number is filled and a warning toast says the
+> default text is not available yet; after storage has loaded the default
+> text is filled again without a toast.
+>
+> **Update (D-078):** speed dials and SMS default texts now live in the
+> registry. Validate on Windows: one-time migration of `speeddial.json`
+> (incl. a legacy `snelkiesnummers.json`) and `sms-default-texts.json`, and
+> that the files are deleted only after a verified registry write; during
+> degraded mode with migrated data the Telefonie page, tray speed dials and
+> the Instellingen SMS card are available and editable, the Hotstringbestand
+> card stays hidden, Opslaan on Instellingen does not touch `settings.ini`,
+> and the sidebar shows "Actief"; on the first start after the update during
+> an outage the old behavior (hidden, "Beperkt", D-074/D-077) applies and
+> switches over without restart once the loaders succeed; new profiles copy
+> the registry values; the values roam via Ivanti.
+>
+> **Update (D-079):** a reset of the Ivanti personalization wipes the
+> registry values, so DocBot now keeps `telefonie-backup.json` on OneDrive.
+> Validate on Windows: the backup appears shortly after startup and after
+> each change (not rewritten when unchanged); after deleting
+> `HKCU\Software\DocBot-test` (simulated reset) all four values come back
+> from the backup on the next start; with the registry wiped *and* OneDrive
+> unavailable, nothing overwrites the backup and the values return once
+> OneDrive is back; a corrupt backup is ignored with a log line.
 
 Project owner requirement (2026-08-28): silently running on defaults, as
 today, is not acceptable even once the retry mechanism above exists —
@@ -704,6 +801,227 @@ At minimum, validate the following on the managed Windows environment and, where
 - [x] Executable replacement and byte verification.
 - [x] Restart task preserves active/background/minimized state.
 - [x] Update signal is removed on both success and failure.
+
+---
+
+## P1 — Telephony COM-request hang: fixed in the 2.5 release candidate, awaiting field evidence
+
+Filed 2026-09-10 from a standard log with two same-pattern incidents (09:48
+and 10:10) from a user who had already reported a separate clipboard-copy
+freeze earlier (2026-09-07). See `docs/DECISIONS.md` D-067 on
+`claude/ipt-comobject-timeouts` (branched from `develop`, deliberately
+separate from the unrelated, unmerged `claude/klembord-hang-fix`) for the
+full diagnosis.
+
+**Update 2026-09-11:** the first fix attempt (`IPTConfig["ComObject"]`
+switched to `Msxml2.ServerXMLHTTP.6.0` so `.SetTimeouts()` becomes
+available) was tested on Windows against the real internal telephony
+server and **broke registration**: `AllocNumber.xml` kept succeeding, but
+`GetEvent.xml` immediately got `StopEventLoop` back instead of the
+`SetUpperText` event that carries the link/registration number — no
+koppelnummer ever appeared. Root cause: `ServerXMLHTTP` does not share
+cookies between separate COM object instances, and `DocBot.ahk` creates a
+fresh one per call; `Msxml2.XMLHTTP.6.0` only ever worked because it rides
+WinInet's implicit, process-wide shared cookie cache. The `ComObject`
+switch and the `ApplyIPTTimeouts()`/timeout-profile code have been
+reverted (`claude/ipt-comobject-timeouts`). What remains active: `try`/
+`catch` around each `.Send()` plus the immediate-flush diagnostic logging
+("Send() teruggekeerd"/"Send() mislukt", with elapsed ms) — independently
+useful, kept regardless of the timeout outcome.
+
+The original hang risk (`.Send()` blocking indefinitely with no timeout,
+on `IPT_register()`/`IPT_poller()`/`IPT_callNumber()`) was therefore
+still open at that point.
+
+**Status update 2026-12-07:** the update above is historical. The
+`Msxml2.ServerXMLHTTP.6.0` switch was re-applied together with cookie
+propagation (D-067), the persisted session cookie (D-068), the WinInet-style
+default headers (D-069) and, during the 2.5 RC, a `ResponseText` fallback
+for events whose `responseXML` stays empty (`GetIPTEventRoot()`, PR #97).
+All requests now have bounded timeouts (`ApplyIPTTimeouts()`). This
+combination ships in `release/2.5-rc` (`2.5-rc.3`) and has been used on
+Windows against the production telephony server throughout RC testing.
+What remains is field evidence that the original hangs no longer occur
+(they leave no trace in `debug.log` while happening) and the decision on
+`claude/klembord-hang-fix` below.
+
+- [x] Add response-header logging so the real server's headers are
+  actually visible before guessing at cookie propagation: none of
+  `IPT_RegisterResponse()`/`IPT_PollResponse()`/`IPT_DialResponse()`
+  previously logged anything but `.status`/`.ResponseText` (the body).
+  `LogIPTResponseHeaders()` now logs `.getAllResponseHeaders()` from all
+  three, scrubbed in the standard log (same `"response"`-label convention
+  as bodies/URLs) and only visible in the opt-in extended log.
+- [x] Get a build with this logging to a user with extended logging
+  enabled during a normal registration: confirmed. Both `AllocNumber.xml`
+  and `GetEvent.xml` responses carry `Set-Cookie: JDMWEBCOOKIE=<value>;
+  expires=...`, refreshed on every response. Separately confirmed (project
+  owner observation): the phone-to-extension *link* itself is durable and
+  survives closing DocBot entirely, and is unknown to the same AJAX call
+  made from a browser — so the link is not carried by this cookie or by
+  `sid`; the cookie is most likely scoped only to the `GetEvent.xml`
+  notification channel. See `docs/DECISIONS.md` D-067.
+- [x] Implement cookie capture/propagation (`IPTSessionCookie`,
+  `CaptureIPTSessionCookie()`, `LogIPTRequestHeaders()` — `DocBot.ahk`),
+  `ComObject` deliberately left at `Msxml2.XMLHTTP.6.0` for this step so
+  it can be validated in isolation from any COM-object change. Object
+  reuse (one persistent `WinHttpRequest` instance instead of manual
+  header propagation) was considered and rejected: `IPT_register()` and
+  `IPT_poller()` can be in flight concurrently (Verversen-click during an
+  outstanding long-poll), and one COM object can't serve two concurrent
+  async calls.
+- [x] Validate step A on Windows: with `ComObject` still
+  `Msxml2.XMLHTTP.6.0`, confirmed registering/polling/dialing/SMS all
+  behave exactly as before (no regression), and the standard log's new
+  `"... request headers"`/`"... response headers"` lines appear (scrubbed)
+  with real content only in the opt-in extended log, including a
+  non-empty `Cookie:` line on the second and later requests, still
+  arriving at `SetUpperText` (the koppelnummer) normally.
+- [x] Implement step B: `IPTConfig["ComObject"]` switched to
+  `WinHttp.WinHttpRequest.5.1` (project owner's preference, on top of the
+  now-working cookie propagation rather than relying on the object's own
+  per-instance cookie handling), `ApplyIPTTimeouts()` reintroduced and
+  called in all three functions with `RequestTimeoutsMs`/`PollTimeoutsMs`.
+  This is the part that actually bounds `Send()` and addresses the
+  original hang risk.
+- [x] First Windows test of step B crashed immediately on
+  `IPT_register()`: `WinHttp.WinHttpRequest.5.1` has no
+  `onreadystatechange` property (only `IPT_poller()` already branched on
+  `ComObject` for this; `IPT_register()`/`IPT_callNumber()` did not).
+  First fix attempt: extracted that branch into
+  `BindIPTResponseHandler()` and used it in all three telephony functions.
+- [x] Second Windows test crashed again, inside `BindIPTResponseHandler()`
+  itself: `WinHttpRequest` also has no `OnResponseDataAvailable` property
+  — its real async events are COM connection-point events, which plain
+  property assignment can't reach and `ComObjConnect()` can't either
+  (relies on `IProvideClassInfo`/`IDispatch`, which `WinHttpRequest`'s
+  event source doesn't expose usably). `IPT_poller()`'s original branch
+  had never actually been exercised against a real WinHttpRequest object.
+  Put to the project owner as an explicit choice; chose to drop
+  `WinHttp.WinHttpRequest.5.1` and go back to `Msxml2.ServerXMLHTTP.6.0`
+  on top of the now-working cookie propagation. `BindIPTResponseHandler()`
+  removed again — all three functions set `.onreadystatechange` directly,
+  same as before step B. See `docs/DECISIONS.md` D-067, "Second crash:
+  WinHttpRequest's real events don't bind reliably from AHK v2 either".
+- [x] Third Windows test got much further (registering worked, several
+  `GetEvent.xml` poll cycles completed cleanly) before crashing on
+  `IPTPollRequest.status` with `(0x8000000A) The data necessary to
+  complete this operation is not yet available`. Standard log showed the
+  same response (`Sequence 38369`) processed twice, immediately followed
+  by two separate `GetEvent.xml` requests ~28ms apart. Root cause:
+  `ServerXMLHTTP`'s `onreadystatechange` fired twice for one completed
+  response; `IPT_PollResponse()` had no guard against double-processing,
+  so both firings rescheduled `IPT_poller()`, and two polls ended up
+  sharing/overwriting the single global `IPTPollRequest`. A genuine
+  concurrency bug in DocBot's own code, unrelated to which `ComObject` is
+  configured. Also surfaced that `IPT_PollResponse()`'s `.status` access
+  had no `try`/`catch`, so this crash silently and permanently stopped the
+  poll chain instead of being caught and rescheduled. Fixed with a new
+  `IPTPollInFlight` guard flag, `Critical` on both `IPT_poller()` and
+  `IPT_PollResponse()`, and wrapping `IPT_PollResponse()`'s full body in
+  `try`/`catch`. Deliberately scoped to the poller only — see
+  `docs/DECISIONS.md` D-067, "Third crash: duplicate `onreadystatechange`
+  firing raced two overlapping polls".
+- [x] Validate this combination (`Msxml2.ServerXMLHTTP.6.0` + cookie
+  propagation + `SetTimeouts()` + the `IPTPollInFlight`/`Critical`/outer-
+  `try`/`catch` concurrency fix) on a real Windows machine against the
+  real internal telephony server, exactly as thoroughly as every earlier
+  attempt should have been — registering, event-polling, dialing, and SMS
+  must all keep working, a koppelnummer must still appear, and polling
+  should now run indefinitely (several minutes at least) without a repeat
+  of the duplicate-response/crash pattern above. Done during 2.5 RC
+  testing on the production server: registering, polling, dialing and SMS
+  work, and polling runs for hours without the crash pattern.
+- [x] Confirm the long-poll's receive timeout (`PollTimeoutsMs`,
+  120000ms) does not get cut short during normal, legitimately quiet
+  periods — watch for unexpected `Send() mislukt`/reconnect churn in the
+  standard log during idle stretches. Adjust the value if the real
+  server's long-poll behavior needs more room; it was chosen without
+  detailed knowledge of that behavior. Done: the production server
+  answers every `GetEvent.xml` within about 5 seconds (a `NULL`
+  keep-alive when idle, seen in the 2.5 RC logs), so the 120000 ms
+  timeout is never approached during quiet periods.
+- [ ] After the 2.5 release: get the fix to the reporting user (or another
+  affected user) for field use — the original hangs leave no trace in
+  `debug.log` while happening, so only continued/absent reports over time
+  can confirm or refute it.
+- [x] Separate, follow-on question raised by the "no longer linked after a
+  restart/crash" regression observed once the crash fix above was
+  confirmed: does the phone link survive a DocBot restart if
+  `IPTSessionCookie` is persisted and resent, the way it did for free
+  under the old `Msxml2.XMLHTTP.6.0` (WinInet's own persistent cookie
+  cache)? Tested empirically first with `tests/CookiePersistenceProbe.ahk`
+  (a standalone, non-shipped diagnostic script) before touching
+  `DocBot.ahk`. First attempt stored the cookie under `%A_Temp%`, which
+  turned out to be cleared on an Ivanti session restart in this
+  environment — moved to `A_MyDocuments`, matching where DocBot's real
+  persistent files already live. Confirmed after a full Windows reboot:
+  `AllocNumber.xml` with the old cookie reported `(geregistreerd is:
+  5758)` — the same extension as before the reboot. See `docs/DECISIONS.md`
+  D-068 for the full narrative, including why a bare `GetEvent.xml`-only
+  probe (the original test design) was inconclusive and had to be extended
+  with an `AllocNumber.xml`-with-old-cookie step to be decisive.
+- [x] Built the confirmed feature into `DocBot.ahk`: `IPTSessionCookie` is
+  now persisted to the Windows registry (`HKCU\Software\DocBot[-test|-dev]`,
+  value `SessionCookie`), not `settings.ini` — the project owner asked
+  whether the registry might be available earlier than a OneDrive-backed
+  `%MyDocuments%` at startup, which is correct (`HKCU` loads synchronously
+  with the profile before `OneDrive.exe` runs) and let the whole
+  degraded-mode-gating design get dropped: a `RegRead()` has no "not yet
+  available" state to gate against the way a cloud-synced file does, so
+  `LoadPersistedIPTSessionCookie()` is a plain, ungated call at startup.
+  See `docs/DECISIONS.md` D-068 for the full design and the accepted
+  roaming-vs-reliability trade-off.
+- [x] Validated the actual production path end-to-end on Windows (not just
+  the probe script): linked a phone, restarted DocBot, confirmed the link
+  was restored without needing a fresh koppelnummer.
+- [ ] Decide, once this has field evidence, whether
+  `claude/klembord-hang-fix` (clipboard-read process isolation) is still
+  needed, redundant, or addressing a genuinely separate problem — do not
+  let it merge or get discarded on assumption alone.
+- [x] If confirmed: merge into `develop`, add a README changelog entry, and
+  update this item to done. If refuted: re-open the investigation in
+  D-067 rather than layering a third theory on top without retiring this
+  one.
+- [x] Follow-on regression after the D-068 merge (`2.5-dev.2`): the
+  persisted link was restored correctly, but server-side recognition of it
+  was visibly slower/less reliable than the stable build's (delayed
+  koppelnummer confirmation, no immediate link display after a restart).
+  Diagnosed via a Fiddler packet capture comparison (see `docs/DECISIONS.md`
+  D-069): NTLM/Windows-integrated authentication was ruled out (no
+  `Authorization` header in the stable capture); the real cause was a set
+  of WinInet-default headers (`User-Agent`, `UA-CPU`, `Accept-Encoding`,
+  `Cache-Control`) that `Msxml2.ServerXMLHTTP.6.0`/WinHTTP does not send
+  automatically the way `Msxml2.XMLHTTP.6.0`/WinInet does, which this
+  legacy JDM-style server appears to depend on for its fast
+  session-reconciliation path. `ApplyIPTLegacyHeaders()` (`DocBot.ahk`) now
+  sets these explicitly on all three telephony requests, implemented on
+  `claude/ipt-legacy-headers`.
+  - [x] Confirm the fix with a standalone header probe on Windows before
+    touching production code — done: a `Msxml2.ServerXMLHTTP.6.0` request
+    with these four headers added got an immediate `GetEvent.xml`
+    confirmation, matching the stable build.
+  - [x] Validate the actual `DocBot.ahk` production path (not just the
+    probe) on Windows — confirmed: register/poll/dial/SMS all kept
+    working, calling the koppelnummer showed an immediate confirmation,
+    and restarting DocBot showed the linked number without a manual
+    refresh.
+  - [x] Merge into `develop` via pull request — merged as `2.5-dev.3`.
+- [x] Separately reported after this merge: a link still did not survive
+  closing and reopening an Ivanti VPN session specifically (distinct from
+  a DocBot restart/crash/Windows reboot, which D-068 already covers).
+  Investigated and closed as `docs/DECISIONS.md` D-070: the client's own
+  IP address changes across an Ivanti session restart, the server's
+  `GetEvent.xml` response explicitly said the client has no link at all
+  ("Bel ... om uw huidige toestelnummer te registreren"), and the project
+  owner confirmed stable `2.4` fails identically in this exact scenario.
+  Not a regression, not fixable from DocBot's side — no further action
+  planned.
+
+This changes `DocBot.ahk` behavior. `AppVersion` already follows the
+feature-branch counter in every commit on `claude/ipt-comobject-timeouts`
+and `claude/ipt-legacy-headers`; re-check the counter on `develop` when
+merging per the usual rule.
 
 ---
 
@@ -1713,26 +2031,20 @@ not just a convenience gap.
 
 ### Level 1 — prevent DocBot from treating a TeleQ-sourced number as callable
 
-- [ ] Decide how DocBot recognizes that a clipboard number came from TeleQ's
-  web interface rather than a source it should still treat as callable —
-  most likely the foreground/source browser window title or URL at the
-  moment of copy, the same kind of technical identifier
-  `SmsCallAction.WindowTitle` already uses to identify a specific page.
-  Needs the actual TeleQ window title/URL/tab pattern from the project
-  owner; do not guess or hardcode a placeholder value.
-- [ ] Design where this check fits into the existing clipboard-detection
-  path (`ClipBoardPoller`/`NormalizePhoneNumber` and the code that reads
-  `State["IPT"]["ClipBoardNumber"]`) so a recognized TeleQ-sourced number
-  is suppressed before any call-related UI (confirmation dialog or direct
-  call) can trigger for it.
-- [ ] Confirm scope with the project owner: does a TeleQ-sourced number
-  get ignored by clipboard detection entirely (as if it were not a phone
-  number), or detected but always routed to "Niets doen" regardless of the
-  user's configured `Belactie`?
-- [ ] Once designed, this is a safety-relevant behavior change to a default
-  (do not call), not a cosmetic one — give it its own `docs/DECISIONS.md`
-  entry, and update `docs/PROJECT_CONTEXT.md` §4.3/§4.4 and
-  `docs/ARCHITECTURE.md`'s clipboard-detection description to match.
+- [x] Recognition: identifiers obtained from an extended diagnostic log by
+  the project owner (2026-10-05): process `msedge.exe`, window title
+  starting with `TeleQ` (active Edge tab), focused element only the page
+  document (no field-level identifier).
+- [x] Scope decided by the project owner: ignore entirely, as if no phone
+  number was copied.
+- [x] Implemented in `ClipBoardPoller()` before any toast/dialog/call,
+  with `docs/DECISIONS.md` D-072, `PROJECT_CONTEXT.md` §4.3 and
+  `ARCHITECTURE.md` updated; temporary diagnostic probe removed
+  (`AppVersion 2.5-teleq-negeren.1`).
+- [ ] Windows validation: copy a number in TeleQ with each `Belactie`
+  (expect nothing), copy a number from another Edge tab (expect normal
+  behavior), and check the baseline log shows "Genegeerd: gekopieerd vanuit
+  TeleQ" without the number.
 
 ### Level 2 — automate TeleQ → HiX
 
@@ -1766,6 +2078,73 @@ This changes `DocBot.ahk` behavior once implemented (both levels).
 Implement on a dedicated feature/fix branch from the then-current `develop`
 and update the branch-specific `AppVersion` in every commit that changes
 `DocBot.ahk`.
+
+---
+
+## P2 — Make the telemetry installation ID visible to the user, e.g. on the Over page
+
+Filed by the project owner. The pseudonymous `InstallationId` (stored as
+`[Telemetry] InstallationId` in `settings.ini`, created by
+`Telemetry_TryEnsureInstallationId()` in `Telemetry.ahk`) is currently
+invisible to the user — only the developer/support person can see it,
+via the telemetry heartbeat payload. Showing it in-app would let a user
+share it when reporting an issue, so a lookup against the telemetry
+records does not depend on cross-referencing username/timestamps.
+
+### Scope
+
+- [x] Add the installation ID to the Over page. Implemented in 2.5-installatie-id.1
+  as a footer row below the Over card (left of the GitHub link, which moved
+  to the right edge) rather than inside `BuildAboutText()`, following the
+  owner's design mockup; see `RefreshAboutInstallationId()` in `DocBot.ahk`.
+- [x] `Telemetry_TryEnsureInstallationId()` only creates/loads an ID when
+  `TelemetryConfig["Enabled"]` is true — decide and implement what the Over
+  page shows when telemetry is disabled or the ID has not yet been
+  confirmed/persisted (e.g. still retrying after a startup storage hiccup,
+  D-063): omit the line entirely, or show an explicit "niet beschikbaar"
+  state. Do not show a blank or partially-written value. Implemented:
+  telemetry off shows "niet beschikbaar — telemetrie staat uit"; enabled but
+  not yet confirmed shows "wordt opgehaald…" (no copy button), and
+  `Telemetry_TryEnsureInstallationId()` refreshes an open Over page once the
+  ID is confirmed.
+- [x] Consider a copy-to-clipboard affordance so a user can paste the ID
+  into a problem report or support message — if added, confirm it does not
+  conflict with DocBot's own clipboard-based phone-number detection (a
+  copied installation ID should not be picked up as a phone number by
+  `ClipBoardPoller()`; it won't match `NormalizePhoneNumber()`'s patterns,
+  but verify rather than assume). Implemented as a copy button with a
+  `ShowNotification()` confirmation. Verified against the code: a 36-char
+  GUID fails `NormalizePhoneNumberExternal()` (length 10–13) and
+  `NormalizePhoneNumberInternal()` (exactly four digits), so
+  `ClipBoardPoller()` returns before any call action. Still to confirm on
+  Windows.
+- [ ] Decide the exact label/wording with the project owner — this is
+  user-facing text, not just a technical identifier dump; briefly explain
+  what it is for (support lookups) so it isn't mistaken for something more
+  sensitive. Interim wording (tooltip on the ⓘ icon): "Pseudoniem nummer
+  van deze DocBot-installatie. Geef dit door bij een probleemmelding, zodat
+  support de technische gegevens van jouw installatie kan terugvinden."
+  The mockup's "niet tot u persoonlijk herleidbaar" was deliberately not
+  used: the heartbeat still carries the Windows username alongside the ID.
+  Still open for owner sign-off.
+- [ ] This does not change what data is collected or sent — the
+  installation ID is already generated, stored, and transmitted today; this
+  only adds a display surface for a value the user's own installation
+  already holds. Confirm with a quick reread of `docs/DATA_PROTECTION.md`
+  §3.8/§2.2 and `README.md`'s `Telemetrie` section that no wording there
+  needs to change; update it only if this task's wording review finds
+  something genuinely inconsistent, since the payload/collection itself
+  is unaffected.
+- [ ] Consider whether this affects the P2 "Reassess the telemetry username
+  after the startup phase" item above: making the installation ID
+  self-service-visible for support purposes could strengthen the case for
+  eventually dropping the Windows username from the payload, since the
+  user could supply the pseudonymous ID directly instead of support relying
+  on the username to find them.
+
+This changes `DocBot.ahk` behavior (visible UI text). Implement it on a
+dedicated feature/fix branch from the then-current `develop` and update the
+branch-specific `AppVersion` in the same commit.
 
 ---
 
@@ -1845,6 +2224,158 @@ above is superseded, not separately implemented.
 
 ---
 
+## P2 — Consider which other settings.ini values should move to the registry
+
+D-068 moved `IPTSessionCookie` from `settings.ini` to `HKCU\Software\DocBot`
+specifically because `settings.ini` lives under `A_MyDocuments`, which in
+this Ivanti/OneDrive-managed environment can be an unhydrated cloud
+placeholder at startup — while `HKCU` loads synchronously with the Windows
+profile, before `OneDrive.exe` itself runs, so it has no equivalent
+"not yet available" failure mode. That same reasoning may apply to other
+`settings.ini` values, not just the telephony cookie.
+
+The clearest existing candidate: the telemetry installation ID
+(`Telemetry_TryEnsureInstallationId()`). `IniReadOrThrow()`'s own comment
+already flags the risk this item is about — a value that exists in
+`settings.ini` but can't be read yet is dangerous specifically when "the
+caller then treats 'read succeeded' as license to stop retrying, or worse,
+to write a freshly generated value over what may still be a real one" —
+which is exactly the failure mode that could mint a spurious new
+installation ID (and so fragment telemetry history for that install) if
+`settings.ini` isn't actually readable yet at the moment DocBot checks it.
+
+This is not a decision to migrate everything — most `settings.ini` values
+(`AutoSave`, `HotstringFile`, `CallAction`, `SmsCallActionTitle`,
+`TextReplacement`, the `[Tips]` counters) are lower-stakes, read later in
+startup after the GUI is already up, or don't have the same
+"first-run-vs-race-condition" ambiguity the installation ID and the
+telephony cookie both have. Before moving anything else, evaluate each
+value against that specific risk — not registry-vs-file as a general
+preference — and weigh it against the registry's own trade-off already
+documented in D-068 (local to this Windows profile/machine, doesn't roam
+the way a OneDrive-synced file eventually does).
+
+---
+
+## P2 — Investigate an explicit unlink mechanism for the telephony link (closed — see D-071)
+
+Filed by the project owner (2026-09-11), following D-068/D-069. Now that
+`IPTSessionCookie` persists across a DocBot restart, crash, or Windows
+reboot (D-068) and the server recognizes a restored link essentially
+instantly (D-069), there is no longer any way for a user to deliberately
+end a link — e.g. at the end of a shift, before handing the extension to a
+colleague, or after being assigned a different extension. Before D-068,
+simply closing DocBot (or its process dying) eventually let the link lapse
+server-side; that no longer happens by design.
+
+Investigate whether an explicit "ontkoppelen" action is possible and
+desirable, for example:
+
+- Clearing the persisted cookie (`SavePersistedIPTSessionCookie("")`/
+  `RegWrite`) and `IPTSessionCookie` itself, so the next `AllocNumber.xml`
+  starts a genuinely fresh session instead of resuming the old one.
+- Whether the telephony server has its own explicit unlink/logout endpoint
+  (distinct from `AllocatePage`/`EventPage`/`DialPage`) that should be
+  called as well, rather than relying on the cookie simply going stale
+  server-side — needs checking against the server's actual behavior/API,
+  not assumed.
+- Where this action should live in the UI (Overzicht-pagina, near the
+  existing koppelnummer/Verversen controls) and what should happen to
+  `State["IPT"]["UserTel"]`/the poll chain (`State["IPT"]["NeedUpdate"]`)
+  immediately afterward.
+
+This is an open investigation, not a committed design — confirm the actual
+need and the server's supported behavior before implementing anything.
+
+**Closed (2026-10-01):** investigated and found no usable DocBot-side
+solution. The project owner confirmed the telephony server ties the
+phone/extension link to the user's Citrix session, not to anything DocBot
+sends or controls — as soon as that Citrix session expires or is renewed,
+the server considers the link ended on its own. The same shape of finding
+as D-070 (there: the Ivanti VPN/IP-address case), now specifically for the
+Citrix session. There is no DocBot-side action (clearing the cookie, or
+any request DocBot could send) that would reliably or meaningfully end a
+link whose real lifecycle is controlled by Citrix session state outside
+DocBot's visibility — nothing for a DocBot "ontkoppelen" button to act on.
+The original use case (deliberately ending a link at shift end) is already
+served by the normal act of ending/renewing the Citrix session itself. See
+`docs/DECISIONS.md` D-071. No further action planned unless a concrete
+server-side unlink/logout endpoint independent of the Citrix-session
+binding is identified later.
+
+---
+
+## P2 — Close two diagnostic gaps found during the D-067/D-068/D-069/D-070 telephony investigation
+
+Filed by the project owner (2026-09-13), as a self-assessment following
+that investigation: the fixes themselves are validated, but two gaps in
+DocBot's own diagnostics made parts of the investigation harder than they
+needed to be, and would do the same for any future telephony hang/link
+report.
+
+- **Extended logging cannot be armed before the telephony calls that most
+  need it.** `StartProblemReportExtendedLogging()` requires explicit,
+  interactive consent through the GUI, which is only reachable after
+  DocBot has already built its window — by which point the very first
+  `IPT_register(false)`/`IPT_poller()` calls in auto-execute (line ~514)
+  have already run and gone unlogged in detail. This was hit directly
+  during the D-070 investigation: the cold-start `AllocNumber.xml`/
+  `GetEvent.xml` exchange could only be inspected indirectly, by asking
+  the user to trigger a manual "Verversen" (which reuses the same
+  now-stable cookie) after turning logging on, rather than seeing the
+  actual first exchange. Investigate whether a narrowly-scoped mechanism
+  (e.g. a one-time opt-in that survives exactly one restart, or a
+  local/registry flag a user can set before relaunching when asked to by
+  support) could capture that first exchange without weakening the
+  existing consent model — this is privacy-sensitive (`docs/DECISIONS.md`
+  documents why extended logging requires explicit consent), so evaluate
+  carefully rather than just removing the gate.
+- **No automatic recovery from a silently stuck poll chain.** Today,
+  `State["IPT"]["NeedUpdate"]` only stops the poll chain deliberately (a
+  `StopEventLoop` event, see D-067), and nothing but a manual "Verversen"
+  click or an app restart resumes it. If the chain were ever to stop
+  silently for some other reason (e.g. an unhandled failure mode not yet
+  seen), a user would have no indication beyond the koppelnummer simply
+  not updating. Investigate a lightweight health-check — e.g. noticing
+  that no `GetEvent.xml` response has arrived for far longer than the
+  configured long-poll timeout and prompting the user or auto-retrying —
+  without reintroducing the duplicate-poll-chain risk that D-067's
+  `IPTPollInFlight` guard was built to prevent.
+
+Both are diagnostic/resilience improvements, not known active bugs — treat
+as backlog, not urgent.
+
+---
+
+## P3 — Shorten the 2.4.1/2.4.2 README changelog entries before release (done)
+
+Filed by the project owner (2026-09-11). The `hotfix/2.4.1-mvg-typo` and
+`hotfix/2.4.2-mvg-typo-prefix` branches (the "mvg" default-hotstring typo
+fix, `docs/MIGRATIONS.md` schema 6/7) each added a full-length `README.md`
+Changelog entry: 2.4.1 explains it corrected the "mvg" default text, then
+2.4.2 explains that 2.4.1's fix never actually matched any real user's text
+(the shipped Replacement had a trailing comma and newlines) and describes
+the prefix-match replacement. Accurate, and mildly funny as project history,
+but far too long and implementation-focused for an end-user-facing
+changelog — a reader of the compiled app's "Over" screen does not need the
+full story of why the first attempt missed.
+
+### Scope
+
+- [x] Before finalizing whichever stable version actually ships this fix,
+  collapse the 2.4.1 and 2.4.2 entries into a single short item describing
+  only the user-visible outcome: the "mvg" default hotstring's text is
+  corrected automatically; any hotstring the user has already customized —
+  including a self-made fix of the same typo — is left untouched.
+- [x] Keep the full narrative (why 2.4.1 didn't work, the prefix-match
+  design) in `docs/MIGRATIONS.md` and the commit history, not in
+  `README.md`.
+
+This only touches `README.md`; a commit that changes only `README.md` does
+not need an `AppVersion` bump.
+
+---
+
 ## Resolved issues / do not reintroduce
 
 These problems are important historical context but are not open TODOs unless they regress.
@@ -1864,7 +2395,7 @@ These problems are important historical context but are not open TODOs unless th
 - **Clipboard-based hotstring expansion:** deliberately removed/prohibited.
 - **Extended-logging integration status in durable docs:** synchronized with the integrated `develop`/RC2 source; obsolete feature-branch promotion tasks were removed while broader release-candidate acceptance remains open.
 - **Integrated problem reporting on RC2:** the dedicated compiled-Windows validation checklist was completed by the project owner on 2026-08-09, including consent/privacy boundaries, session behavior, diagnostic content, ZIP creation, and Outlook/manual fallback paths.
-- **Sidebar slogan/logo:** the originally filed P3 slogan-text change was superseded on 2026-09-01 by a broader project-owner request (logo + title/slogan chip, not a text swap), implemented on `claude/sidebar-logo-slogan` from `develop`. It briefly sat directly on `release/2.4-rc.1`/`release/2.4-rc` as an explicit, acknowledged exception to the "RC only gets bugfixes" rule, was withdrawn back to its own branch once the owner decided it should follow the normal feature-branch route, and was later merged into both `develop` and `release/2.4-rc` (PR #71) once the design settled — it ships as part of DocBot 2.4. The "DocBot" title and "Telefonie voor de werkplek" subtitle texts are replaced by the DocBot logo next to a rounded title/slogan chip ("een handje extra :)"). First Windows test showed a fully blank area (no logo, no slogan): `DocBot.png` carried a non-standard private PNG chunk (`caBX`, ~29KB, right after `IHDR`) that GDI+'s PNG decoder (`GdipCreateBitmapFromFile`) failed to load silently, while ordinary viewers/browsers ignored it fine. Fixed by re-saving `DocBot.png` with that chunk stripped (pixel data verified byte-identical) and moving the source images into `images/`. `CreateSidebarBrandBitmap()`/`BuildMainGui()` log a `DebugLog` line and fall back to the old title/subtitle text if image loading or bitmap creation ever fails again, instead of rendering nothing. See `docs/DECISIONS.md` D-065.
+- **Sidebar slogan/logo:** the originally filed P3 slogan-text change was superseded on 2026-09-01 by a broader project-owner request (logo + title/slogan chip, not a text swap), implemented on `claude/sidebar-logo-slogan` from `develop`. It briefly sat directly on `release/2.4-rc.1`/`release/2.4-rc` as an explicit, acknowledged exception to the "RC only gets bugfixes" rule, was withdrawn back to its own branch once the owner decided it should follow the normal feature-branch route, and was later merged into both `develop` and `release/2.4-rc` (PR #71) once the design settled — it ships as part of DocBot 2.4. The "DocBot" title and "Telefonie voor de werkplek" subtitle texts are replaced by the DocBot logo next to a rounded title/slogan chip ("een handje extra :)"). First Windows test showed a fully blank area (no logo, no slogan): `DocBot.png` carried a non-standard private PNG chunk (`caBX`, ~29KB, right after `IHDR`) that GDI+'s PNG decoder (`GdipCreateBitmapFromFile`) failed to load silently, while ordinary viewers/browsers ignored it fine. Fixed by re-saving `DocBot.png` with that chunk stripped (pixel data verified byte-identical) and moving the source images into `images/`. `CreateSidebarBrandBitmap()`/`BuildMainGui()` log a `DebugLog` line and fall back to plain title/subtitle text if image loading or bitmap creation ever fails again, instead of rendering nothing. The fallback subtitle initially still read the old "Telefonie voor de werkplek" text; updated 2026-09-06 to "een handje extra :)" so the degraded path shows the same slogan as the primary rendering. See `docs/DECISIONS.md` D-065.
 - **Startup onboarding tips based on zero-usage counters:** implemented on `claude/onboarding-tips`. A yellow dismissible hint banner on Overzicht (`TipBannerSurface`/`-Accent`/`-Link`/`-CloseButton`, `EvaluateStartupTip()`) randomly picks one eligible tip per session — phone/hotstrings/sms zero-usage tips plus a "closing hides DocBot in the tray" tip that replaced the old fixed Overzicht footer text. Eligibility needs both a true condition and enough time since last shown (`[Tips]` section in `settings.ini`, separate from telemetry's `[Usage]`): at least 10 days for a tip's first `TipRepeatCapCount` (5) shows, then at least `TipLongTermIntervalMonths` (6) months — a tip never stops permanently, it just drops to a much lower frequency after the cap. Shipped as part of DocBot 2.4, field-tested on the shared `DocBot-test` profile before the stable release.
 
 ---

@@ -38,7 +38,7 @@ if HasCommandLineArgument("--selftest") {
     ExitApp(exitCode)
 }
 
-global AppVersion := "2.4.2"
+global AppVersion := "2.5"
 
 ; Toegang tot het debugvenster is gekoppeld aan het Windows-account, niet
 ; aan een instelling die iedereen zelf kan aanzetten.
@@ -65,6 +65,10 @@ global DefaultHotstringFile := UserDataDir "\hotstrings.json"
 global DefaultPackageSettingsFile := UserDataDir "\package-settings.json"
 global DefaultSpeedDialFile := UserDataDir "\speeddial.json"
 global DefaultSmsDefaultTextFile := UserDataDir "\sms-default-texts.json"
+; Reservekopie op OneDrive van de telefonie-instellingen uit het register,
+; voor herstel na een reset van de Ivanti-personalisatie (D-079).
+global TelephonyBackupFile := UserDataDir "\telefonie-backup.json"
+global TelephonyBackupSchemaVersion := 1
 
 ; =============================================================================
 ; DocBot
@@ -87,16 +91,144 @@ global C := Map(
 
 ; Technische instellingen mogen in Git staan; adressen en endpointnamen
 ; worden uitsluitend uit de niet-geversioneerde lokale configuratie gelezen.
+;
+; ComObject is Msxml2.ServerXMLHTTP.6.0, niet Msxml2.XMLHTTP.6.0: alleen
+; ServerXMLHTTP (en WinHttp.WinHttpRequest.5.1) ondersteunt SetTimeouts(),
+; nodig omdat Send() zonder expliciete time-out minutenlang kan blokkeren
+; zonder ooit een fout te geven — de vermoedelijke oorzaak van meermaals
+; gerapporteerde DocBot-vastlopers. Een eerste poging met dit object brak
+; destijds registreren: ServerXMLHTTP deelt geen cookies tussen aparte
+; COM-objectinstanties, en DocBot maakt voor elke aanroep een vers object
+; aan. Dat is nu opgevangen door IPTSessionCookie (hieronder): de
+; sessiecookie voor het GetEvent-meldingskanaal wordt expliciet vastgelegd
+; (CaptureIPTSessionCookie()) en als Cookie-header meegestuurd
+; (LogIPTRequestHeaders()), onafhankelijk van de object-instantie — op
+; Windows gevalideerd zonder regressie.
+;
+; WinHttp.WinHttpRequest.5.1 is bewust niet gekozen ondanks hetzelfde
+; cookie-voordeel: die ondersteunt onreadystatechange niet (dat is een
+; MSXML-specifieke scriptbare eigenschap, geen echte COM-event), en de
+; asynchrone events die WinHttpRequest wél heeft
+; (OnResponseDataAvailable/OnResponseFinished/OnError) blijken in AHK v2
+; niet betrouwbaar te koppelen — noch als eigenschap, noch via
+; ComObjConnect() (die leunt op IProvideClassInfo/IDispatch en werkt niet
+; op WinHttpRequests non-IDispatch event-interface). Twee aparte Windows-
+; crashes bevestigden dit. ServerXMLHTTP gebruikt hetzelfde
+; onreadystatechange-mechanisme als het oorspronkelijke XMLHTTP en heeft
+; dit probleem niet. Object-hergebruik (met een van beide objecten) was
+; bewust ook geen optie: IPT_register() en IPT_poller() kunnen tegelijk in
+; de lucht zijn (de gebruiker kan op Verversen klikken terwijl een
+; GetEvent-aanvraag nog openstaat), en één COM-object kan geen twee
+; asynchrone aanvragen tegelijk afhandelen. Zie docs/DECISIONS.md D-067
+; voor de volledige analyse.
+;
+; RequestTimeoutsMs (resolve, connect, send, receive in ms) geldt voor de
+; korte request/antwoord-aanroepen (registreren, bellen). PollTimeoutsMs
+; geldt uitsluitend voor de bewuste long-poll (GetEvent) en heeft daarom
+; een veel ruimere receive-waarde: te kort zou een legitiem wachtende
+; long-poll voortijdig afbreken.
 global IPTConfig := Map(
-    "ComObject", "Msxml2.XMLHTTP.6.0",
+    "ComObject", "Msxml2.ServerXMLHTTP.6.0",
     "URL", LocalConfig["Telephony"]["BaseUrl"],
     "AllocatePage", LocalConfig["Telephony"]["AllocateEndpoint"],
     "EventPage", LocalConfig["Telephony"]["EventEndpoint"],
     "DialPage", LocalConfig["Telephony"]["DialEndpoint"],
     "DialPageNumberParam", "number",
     "DialPageSidParam", "sid",
-    "RegisterMinIntervalMs", 10000
+    "RegisterMinIntervalMs", 10000,
+    "RequestTimeoutsMs", [5000, 5000, 5000, 15000],
+    "PollTimeoutsMs", [5000, 5000, 5000, 120000]
 )
+
+; Klembordbronnen waarvan een gekopieerd telefoonnummer bewust volledig
+; wordt genegeerd, alsof er geen telefoonnummer gekopieerd is: geen
+; belvenster, geen oproep en geen melding (docs/DECISIONS.md D-072).
+; TeleQ is de toepassing waarmee inkomende gesprekken worden aangenomen;
+; medewerkers kopiëren daar het nummer van de beller om de patiënt in HiX op
+; te zoeken, niet om terug te bellen. Herkenning gebeurt op het
+; voorgrondvenster op het moment dat DocBot de klembordwijziging opmerkt:
+; procesnaam plus venstertitel. Edge zet de titel van de actieve tab vooraan
+; ("TeleQ en nog 2 andere pagina's - Profiel 1 - Microsoft Edge", of
+; "TeleQ - ..." met één tab), vastgesteld met een uitgebreid diagnoselog van
+; 2026-10-05. Geen geheime of netwerkspecifieke waarde, daarom bewust hier en
+; niet in DocBot.local.ahk: de bescherming mag niet afhangen van een
+; vergeten lokale configuratieregel.
+global ClipboardIgnoredSources := [
+    Map("Name", "TeleQ", "Process", "msedge.exe", "TitlePattern", "i)^TeleQ(\s|$)")
+]
+
+; De telefonieserver (een legacy JDM-achtige middleware, te herkennen aan de
+; JDMWEBCOOKIE-naam) herkent een bestaande koppeling via WinInet
+; (Msxml2.XMLHTTP.6.0) vrijwel direct, maar deed dat via WinHTTP
+; (Msxml2.ServerXMLHTTP.6.0, hierboven) merkbaar trager en onbetrouwbaarder
+; — bevestigd met een Fiddler-pakketvergelijking tussen beide clients (zie
+; docs/DECISIONS.md D-069). Het verschil zat niet in NTLM/Windows-
+; integrated authenticatie (geen Authorization-header in de stabiele
+; capture) maar in headers die WinInet automatisch toevoegt en die
+; ServerXMLHTTP/WinHTTP niet vanzelf meestuurt. Deze headers bootsen die
+; WinInet-standaardwaarden na, vastgelegd op één Windows-testmachine — geen
+; garantie dat ze letterlijk overeenkomen met wat elke gebruikersmachine
+; zelf zou hebben gestuurd, maar voldoende om de server hetzelfde
+; snelle-herkenningsgedrag te laten zien. Toegepast via
+; ApplyIPTLegacyHeaders() (verderop bij ApplyIPTTimeouts): moet vóór
+; IPT_register(false)/IPT_poller() in het auto-execute-gedeelte bekend
+; zijn, dus in dit globals-blok gedeclareerd, niet verderop bij de
+; functiedefinitie zelf.
+global IPTLegacyClientHeaders := Map(
+    "Accept-Encoding", "gzip, deflate",
+    "Cache-Control", "no-cache",
+    "UA-CPU", "AMD64",
+    "User-Agent", "Mozilla/4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0; .NET4.0C; .NET4.0E; .NET CLR 2.0.50727; .NET CLR 3.0.30729; .NET CLR 3.5.30729; Tablet PC 2.0)"
+)
+
+; Expliciet vastgelegde sessiecookie voor het GetEvent-meldingskanaal (zie
+; CaptureIPTSessionCookie()/LogIPTResponseHeaders() verderop) — niet
+; afhankelijk van welk COM-object of welke object-instantie een aanvraag
+; doet, dus ongevoelig voor het hierboven beschreven probleem.
+;
+; Persistent in het Windows-register (HKCU), niet in settings.ini: een
+; telefoonkoppeling blijkt op de telefonieserver te blijven bestaan zolang
+; dezelfde sessiecookie later opnieuw wordt meegestuurd bij AllocNumber.xml
+; — empirisch bevestigd met tests/CookiePersistenceProbe.ahk, inclusief een
+; volledige Windows-herstart. settings.ini staat onder A_MyDocuments, dat in
+; deze Ivanti/OneDrive-omgeving bij het opstarten nog een niet-gehydrateerde
+; cloud-placeholder kan zijn (zie de toelichting bij LoadAppSettings()) —
+; precies de aanleiding voor de bestaande IniReadOrThrow()-voorzorg daar.
+; HKCU wordt synchroon met het gebruikersprofiel geladen, ruim vóór
+; OneDrive.exe zelf start, en kent daarom geen vergelijkbare "nog niet
+; beschikbaar"-faalmodus: een gewone RegRead() volstaat, zonder degraded-
+; mode-afhandeling of blokkering van koppelen/pollen/verversen/bellen bij
+; opstarten. Per releasekanaal gescheiden, net als UserDataDir. Zie
+; docs/DECISIONS.md D-067/D-068. Dezelfde sleutel bewaart sinds D-075 ook de
+; Belactie (CallAction/SmsCallActionTitle); HKCU roamt via Ivanti met de
+; gebruiker mee.
+global UserRegistryKey := GetUserRegistryKey(AppDataFolderName, UserDataProfile)
+global IPTSessionCookieRegistryKey := UserRegistryKey
+
+LoadPersistedIPTSessionCookie() {
+    global IPTSessionCookieRegistryKey
+    try
+        return RegRead(IPTSessionCookieRegistryKey, "SessionCookie", "")
+    catch
+        return ""
+}
+
+SavePersistedIPTSessionCookie(value) {
+    global IPTSessionCookieRegistryKey
+    try
+        RegWrite(value, "REG_SZ", IPTSessionCookieRegistryKey, "SessionCookie")
+}
+
+global IPTSessionCookie := LoadPersistedIPTSessionCookie()
+
+; Bewaakt of er al een GetEvent.xml-aanvraag onderweg is. Op Windows bleek
+; Msxml2.ServerXMLHTTP.6.0's onreadystatechange soms tweemaal af te vuren
+; voor dezelfde afgeronde respons; zonder deze vlag start IPT_poller() dan
+; een tweede, overlappende aanvraag die het gedeelde IPTPollRequest-object
+; overschrijft terwijl de eerste callback nog bezig is — de oorzaak van een
+; "data ... not yet available"-crash op .status. Zie docs/DECISIONS.md
+; D-067.
+global IPTPollInFlight := false
 
 ; SmsCallAction mag voor achterwaartse compatibiliteit één Map zijn, of een
 ; Array met meerdere Maps. In de GUI wordt uitsluitend Title getoond;
@@ -126,6 +258,21 @@ global State := Map(
         "LastRegisterTick", 0  ; A_TickCount van de laatste IPT_register()-aanvraag
     )
 )
+
+; De Belactie (CallAction en SmsCallActionTitle) staat sinds D-075 in het
+; register (UserRegistryKey), niet meer in settings.ini. HKCU is direct bij
+; het opstarten beschikbaar, ook als OneDrive nog niet klaar is, dus de
+; eigen Belactie geldt ook tijdens degraded mode. Hier al lezen, vóór de
+; opslagladers en BuildMainGui()/BuildTrayMenu(). False zolang het register
+; nog geen waarde heeft (eerste start na de update, vóór de eenmalige
+; migratie uit settings.ini in LoadAppSettings()): dan valt een herkend
+; klembordnummer tijdens degraded mode terug op het bevestigingsvenster
+; (D-074).
+global CallActionSettingsKnown := LoadCallActionSettingsFromRegistry()
+; True zolang de reservekopie op OneDrive (D-079) nog niet overeenkomt met
+; het register. Begint op true, zodat de reservekopie na het opstarten één
+; keer wordt gecontroleerd en zo nodig bijgewerkt.
+global TelephonyBackupDirty := true
 
 global HotstringSchemaVersion := 7
 global BundledPackageSchemaVersion := 1
@@ -223,6 +370,15 @@ global TextReplacementCheck := 0
 global OverviewPhoneActionsText := 0
 global OverviewLongHotstringActionsText := 0
 global OverviewSmsActionsText := 0
+
+; Installatie-ID-regel in de voettekststrook van de Over-pagina
+; (docs/TODO.md, "Make the telemetry installation ID visible"). Opgebouwd in
+; BuildMainGui(), bijgewerkt door RefreshAboutInstallationId().
+global AboutInstallationIdValueText := 0
+global AboutInstallationIdPendingIcon := 0
+global AboutInstallationIdCopyButton := 0
+; Eén gedeeld Win32-tooltipvenster voor AddControlTooltip().
+global ControlTooltipHwnd := 0
 
 ; Startup-onboardingtips (docs/TODO.md): een blijvende gele hint-balk op
 ; Overzicht die willekeurig één van de onderstaande tips toont, op de plek
@@ -392,6 +548,7 @@ global DegradedGateRangeStart := Map()
 StorageRetry_RunInitialAttemptForUserDataDir()
 InitializeBundledPackages()
 StorageRetry_RunInitialAttempt()
+SetTimer(WriteTelephonyBackupIfDirty, -5000)
 ReloadRuntimeHotstrings()
 Telemetry_Initialize(ConfigFile, AppVersion, GetTelemetryStatus)
 InitializeDiagnosticLogging()
@@ -442,6 +599,7 @@ BuildMainGui() {
     global RegistrationHelperText
     global CallActionSelector, TextReplacementCheck
     global OverviewPhoneActionsText, OverviewLongHotstringActionsText, OverviewSmsActionsText
+    global AboutInstallationIdValueText, AboutInstallationIdPendingIcon, AboutInstallationIdCopyButton
     global HotLV, HotSearch, HotTriggerEdit, HotEnabledCheck
     global HotReplacementSingleGroup, HotReplacementMultiGroup
     global HotReplacementExpandButton, HotReplacementCollapseButton
@@ -498,7 +656,7 @@ BuildMainGui() {
         DebugLog("✕", "Sidebar-logo", "Kon logo/slogan niet tekenen (" brandError.Message "); terugval op titel/subtitle.")
         appTitle := MainGui.AddText("x28 y20 w150 h28 Background" C["Sidebar"], "DocBot")
         appTitle.SetFont("s18 bold c" C["Text"], "Segoe UI")
-        appSub := MainGui.AddText("x28 y52 w170 h18 Background" C["Sidebar"], "Telefonie voor de werkplek")
+        appSub := MainGui.AddText("x28 y52 w170 h18 Background" C["Sidebar"], "een handje extra :)")
         appSub.SetFont("s9 c" C["Muted"], "Segoe UI")
     }
 
@@ -556,13 +714,11 @@ BuildMainGui() {
     ; verschuiven. De registratiekaart hierboven blijft altijd zichtbaar:
     ; telefonie-koppeling hangt niet af van settings.ini/hotstrings/
     ; pakketkeuzes/snelkiesnummers/sms-standaardteksten.
-    AddDegradedBanner(
-        "overzicht",
-        246,
-        "Instellingen worden geladen. Functionaliteit hieronder is tijdelijk beperkt. Telefonie-koppeling werkt gewoon door."
-    )
-    MarkDegradedGateStart("overzicht")
-
+    ;
+    ; De Belactie-kaart blijft altijd zichtbaar en aanpasbaar, ook tijdens
+    ; degraded mode (D-076): de Belactie staat in het register (D-075), niet
+    ; in de opslag die nog laadt. De banner staat daarom op de plek van
+    ; Tekstvervanging/Gebruik eronder.
     AddCard("overzicht", 236, 246, 736, 142)
     AddCardLabel("overzicht", 260, 262, 180, 22, "Belactie", "s13 bold c" C["Text"])
     CallActionSelector := AddCallActionSelector(
@@ -581,6 +737,13 @@ BuildMainGui() {
             : "Configureer eerst een SMS-pagina om de keuze tussen bellen en sms beschikbaar te maken.",
         "s8 c" C["Muted"]
     )
+
+    AddDegradedBanner(
+        "overzicht",
+        400,
+        "Instellingen worden geladen. Tekstvervanging en gebruik zijn tijdelijk niet beschikbaar. Telefonie werkt gewoon door."
+    )
+    MarkDegradedGateStart("overzicht")
 
     AddCard("overzicht", 236, 400, 736, 104)
     AddCardLabel("overzicht", 260, 416, 240, 22, "Tekstvervanging", "s13 bold c" C["Text"])
@@ -624,7 +787,14 @@ BuildMainGui() {
 
     AddPageHeader("telefonie", "Telefonie", "Bel en beheer je snelkiesnummers.")
 
-    AddDegradedBanner("telefonie", 92, "Instellingen worden geladen. Snelkiesnummers zijn nog niet beschikbaar.")
+    ; Snelkiesnummers staan in het register (D-078): deze pagina hangt
+    ; alleen af van die ene lader, niet van OneDrive.
+    AddDegradedBanner(
+        "telefonie",
+        92,
+        "Instellingen worden geladen. Snelkiesnummers zijn nog niet beschikbaar.",
+        "show-until-loader:Snelkiesnummers"
+    )
     MarkDegradedGateStart("telefonie")
 
     AddCard("telefonie", 236, 92, 736, 394)
@@ -660,7 +830,7 @@ BuildMainGui() {
     SpeedDialNumberEdit := AddRoundedEdit("telefonie", 700, 552, 120, 36, "")
     AddFlatButton("telefonie", 832, 552, 124, 36, Chr(0xE74E) "  Opslaan", SaveSpeedDialFromForm, true)
 
-    MarkDegradedGateEnd("telefonie")
+    MarkDegradedGateEnd("telefonie", "hide-until-loader:Snelkiesnummers")
 
     ; -------------------------------------------------------------------------
     ; PAGINA: TEKSTVERVANGING
@@ -783,7 +953,10 @@ BuildMainGui() {
 
     AddPageHeader("instellingen", "Instellingen", "Beheer de opslag, import en SMS-integratie.")
 
-    AddDegradedBanner("instellingen", 92, "Instellingen worden geladen. Deze pagina is nog niet beschikbaar.")
+    ; Het hotstringbestand (settings.ini) wacht op alle opslag; het
+    ; SMS-blok staat in het register (D-075/D-078) en wacht alleen op de
+    ; SMS-standaardteksten.
+    AddDegradedBanner("instellingen", 92, "Instellingen worden geladen. Een deel van deze pagina is nog niet beschikbaar.")
     MarkDegradedGateStart("instellingen")
 
     AddCard("instellingen", 236, 92, 736, 194)
@@ -800,7 +973,9 @@ BuildMainGui() {
     AddFlatButton("instellingen", 260, 230, 220, 36, "↥  Oud .txt importeren", ImportLegacyHotstrings, false)
     AddFlatButton("instellingen", 692, 230, 132, 36, "📂  Laden", ManualLoadHotstrings.Bind(filePathEdit), false)
     AddFlatButton("instellingen", 832, 230, 132, 36, "💾  Opslaan", ManualSaveHotstrings.Bind(filePathEdit), true)
+    MarkDegradedGateEnd("instellingen")
 
+    MarkDegradedGateStart("instellingen")
     AddCard("instellingen", 236, 304, 736, 314)
     AddCardLabel("instellingen", 260, 326, 250, 24, "SMS actie", "s14 bold c" C["Text"])
     AddCardLabel("instellingen", 260, 366, 200, 20, "SMS-pagina", "s10 c" C["Muted"])
@@ -852,7 +1027,7 @@ BuildMainGui() {
     ; Niet-opgeslagen tekst blijft per SMS-pagina in het geheugen staan
     ; zolang de Instellingen-pagina open is, ook als tussendoor van
     ; SMS-pagina wordt gewisseld. Pas op Opslaan wordt alles weggeschreven
-    ; naar sms-default-texts.json, net als de rest van deze pagina.
+    ; naar het register (D-078), net als de rest van deze pagina.
     pendingSmsDefaultTexts := Map()
     InstellingenPendingSmsDefaultTexts := pendingSmsDefaultTexts
     smsDefaultTextUiState := Map(
@@ -879,7 +1054,7 @@ BuildMainGui() {
         C["Window"]
     )
 
-    MarkDegradedGateEnd("instellingen")
+    MarkDegradedGateEnd("instellingen", "hide-until-loader:SMS-standaardteksten")
 
     ; -------------------------------------------------------------------------
     ; PAGINA: HELP
@@ -998,11 +1173,43 @@ BuildMainGui() {
     AddRound(aboutEdit, 10)
     AddPageControl("over", aboutEdit)
 
-    ; y=662 centreert deze 24px-hoge link verticaal in de 52px-ruimte
-    ; tussen het einde van de kaart hierboven (y=648) en de vensterrand
-    ; (700): 648 + (52-24)/2 = 662, met 14px marge boven en onder.
+    ; y=662 centreert deze 24px-hoge voettekstregel verticaal in de
+    ; 52px-ruimte tussen het einde van de kaart hierboven (y=648) en de
+    ; vensterrand (700): 648 + (52-24)/2 = 662, met 14px marge boven en
+    ; onder. Links het installatie-ID, rechts de GitHub-link.
+    aboutIdLabel := MainGui.AddText("x262 y662 w84 h24 0x200 Background" C["Window"], "Installatie-ID")
+    aboutIdLabel.SetFont("s9 c" C["Muted"], "Segoe UI")
+    AddPageControl("over", aboutIdLabel)
+
+    ; 0x300 = SS_CENTERIMAGE | SS_NOTIFY. Zonder SS_NOTIFY krijgt een static
+    ; control geen muisberichten en verschijnt de tooltip nooit.
+    aboutIdInfoIcon := MainGui.AddText("x348 y662 w18 h24 Center 0x300 Background" C["Window"], Chr(0xE946))
+    aboutIdInfoIcon.SetFont("s9 c" C["Muted"], "Segoe MDL2 Assets")
+    AddPageControl("over", aboutIdInfoIcon)
+    AddControlTooltip(
+        aboutIdInfoIcon,
+        "Pseudoniem nummer van deze DocBot-installatie. Geef dit door bij een "
+        . "probleemmelding, zodat support de technische gegevens van jouw "
+        . "installatie kan terugvinden."
+    )
+
+    AboutInstallationIdPendingIcon := MainGui.AddText("x372 y662 w18 h24 Center 0x200 Background" C["Window"], Chr(0xE72C))
+    AboutInstallationIdPendingIcon.SetFont("s9 c" C["Muted"], "Segoe MDL2 Assets")
+    AddPageControl("over", AboutInstallationIdPendingIcon)
+
+    AboutInstallationIdValueText := MainGui.AddText("x372 y662 w284 h24 0x200 Background" C["Window"], "")
+    AddPageControl("over", AboutInstallationIdValueText)
+
+    AboutInstallationIdCopyButton := MainGui.AddText("x660 y662 w24 h24 Center 0x200 Background" C["Button"], Chr(0xE8C8))
+    AboutInstallationIdCopyButton.SetFont("s10 c" C["Primary"], "Segoe MDL2 Assets")
+    AboutInstallationIdCopyButton.OnEvent("Click", CopyAboutInstallationId)
+    AddRound(AboutInstallationIdCopyButton, 6)
+    AddPageControl("over", AboutInstallationIdCopyButton)
+    AddControlTooltip(AboutInstallationIdCopyButton, "Kopieer installatie-ID naar het klembord")
+
+    ; 0x20 = LWS_RIGHT: lijnt de linktekst rechts uit tegen de kaartrand.
     githubLink := MainGui.AddLink(
-        "x262 y662 w300 h24",
+        "x762 y662 w210 h24 0x20",
         'Bekijk DocBot op <a href="https://github.com/Pastinakel/DocBot">GitHub</a>'
     )
     githubLink.SetFont("s10 c" C["Text"], "Segoe UI")
@@ -1031,6 +1238,70 @@ BuildMainGui() {
 ; "Invalid callback function"-fout kan veroorzaken.
 OpenGithubLink(*) {
     Run("https://github.com/Pastinakel/DocBot")
+}
+
+; Toont het telemetrie-installatie-ID in de voettekst van de Over-pagina.
+; Drie toestanden, nooit een lege of half-geschreven waarde:
+; - telemetrie uit: er wordt bewust geen ID aangemaakt;
+; - telemetrie aan, ID nog niet bevestigd opgeslagen (Telemetry.ahk blijft
+;   het op de achtergrond proberen, D-063): "wordt opgehaald…";
+; - bevestigd ID: de waarde plus een kopieerknop.
+; Telemetry_TryEnsureInstallationId() roept deze functie ook aan zodra het
+; ID alsnog bevestigd is, zodat een open Over-pagina direct bijwerkt.
+RefreshAboutInstallationId() {
+    global AboutInstallationIdValueText, AboutInstallationIdPendingIcon
+    global AboutInstallationIdCopyButton, TelemetryConfig, TelemetryInstallationId
+    global CurrentPage, C
+
+    if !IsObject(AboutInstallationIdValueText)
+        return
+
+    onPage := CurrentPage = "over"
+
+    if !TelemetryConfig["Enabled"] {
+        state := "disabled"
+        AboutInstallationIdValueText.Value := "niet beschikbaar — telemetrie staat uit"
+    } else if TelemetryInstallationId = "" {
+        state := "pending"
+        AboutInstallationIdValueText.Value := "wordt opgehaald…"
+    } else {
+        state := "available"
+        AboutInstallationIdValueText.Value := TelemetryInstallationId
+    }
+
+    if state = "available"
+        AboutInstallationIdValueText.SetFont("s10 norm c" C["Text"], "Consolas")
+    else
+        AboutInstallationIdValueText.SetFont("s10 italic c" C["Muted"], "Segoe UI")
+
+    ; Het draai-icoon schuift de statustekst 20px op, net als in het ontwerp.
+    AboutInstallationIdValueText.Move(state = "pending" ? 392 : 372)
+    AboutInstallationIdPendingIcon.Opt(onPage && state = "pending" ? "-Hidden" : "+Hidden")
+    AboutInstallationIdCopyButton.Opt(onPage && state = "available" ? "-Hidden" : "+Hidden")
+
+    if onPage {
+        ApplyRoundedControls(true)
+        AboutInstallationIdValueText.Redraw()
+    }
+}
+
+; Kopieert uitsluitend op expliciete klik van de gebruiker. Een GUID haalt
+; nooit de telefoonnummerpatronen van ClipBoardPoller() (10–13 tekens
+; resp. precies vier cijfers), dus dit start geen belactie.
+CopyAboutInstallationId(*) {
+    global TelemetryConfig, TelemetryInstallationId
+
+    if !TelemetryConfig["Enabled"] || TelemetryInstallationId = ""
+        return
+
+    try {
+        A_Clipboard := TelemetryInstallationId
+    } catch {
+        ShowNotification("Het installatie-ID kon niet naar het klembord worden gekopieerd.", 4000, "error")
+        return
+    }
+
+    ShowNotification("Installatie-ID gekopieerd naar het klembord.", 3000, "info")
 }
 
 ; =============================================================================
@@ -2110,22 +2381,44 @@ MarkDegradedGateStart(pageKey) {
 ; MarkDegradedGateStart(pageKey) aan Pages[pageKey] zijn toegevoegd als
 ; "verberg zolang niet alle opslag geladen is" (StorageAllReady=false).
 ; ShowPage() respecteert dit, onafhankelijk van paginawissels.
-MarkDegradedGateEnd(pageKey) {
+MarkDegradedGateEnd(pageKey, gate := "hide-while-degraded") {
     global Pages, DegradedGateRangeStart
 
     startIndex := DegradedGateRangeStart.Has(pageKey) ? DegradedGateRangeStart[pageKey] : 0
     loop Pages[pageKey].Length - startIndex {
         ctrl := Pages[pageKey][startIndex + A_Index]
-        ctrl._degradedGate := "hide-while-degraded"
+        ctrl._degradedGate := gate
     }
 }
 
 ; Omgekeerd: ctrl is normaal verborgen en verschijnt uitsluitend zolang
 ; StorageAllReady nog false is. Voor de degraded-mode-banner, zie
 ; AddDegradedBanner().
-ShowOnlyWhileDegraded(ctrl) {
-    ctrl._degradedGate := "show-only-while-degraded"
+ShowOnlyWhileDegraded(ctrl, gate := "show-only-while-degraded") {
+    ctrl._degradedGate := gate
     return ctrl
+}
+
+; Zichtbaarheid volgens ctrl._degradedGate (zie MarkDegradedGateEnd(),
+; ShowOnlyWhileDegraded()) bovenop de gewone paginazichtbaarheid.
+; "hide-until-loader:<naam>" / "show-until-loader:<naam>" koppelen
+; zichtbaarheid aan één lader uit StorageRetryLoaders in plaats van aan
+; alle opslag samen, voor de telefonie-onderdelen die uit het register
+; komen (D-078).
+IsDegradedGateOpen(gate) {
+    global StorageAllReady
+
+    switch gate {
+        case "hide-while-degraded":
+            return StorageAllReady
+        case "show-only-while-degraded":
+            return !StorageAllReady
+    }
+    if SubStr(gate, 1, 18) = "hide-until-loader:"
+        return IsStorageLoaderReady(SubStr(gate, 19))
+    if SubStr(gate, 1, 18) = "show-until-loader:"
+        return !IsStorageLoaderReady(SubStr(gate, 19))
+    return true
 }
 
 ; Blijvende (niet-vanzelf-verdwijnende) melding dat opslag nog niet
@@ -2138,21 +2431,53 @@ ShowOnlyWhileDegraded(ctrl) {
 ; renderen niet correct zonder de custom-draw-aanpak van AddFlatButton(),
 ; en een los animatietimertje voor uitsluitend dit venstertje weegt niet op
 ; tegen het effect.
-AddDegradedBanner(pageKey, y, message) {
+AddDegradedBanner(pageKey, y, message, gate := "show-only-while-degraded") {
     global MainGui
 
     surface := MainGui.AddText("x236 y" y " w736 h38 BackgroundFDF0DE", "")
-    ShowOnlyWhileDegraded(surface)
+    ShowOnlyWhileDegraded(surface, gate)
     AddPageControl(pageKey, surface)
 
     accent := MainGui.AddText("x236 y" y " w4 h38 BackgroundF08200", "")
-    ShowOnlyWhileDegraded(accent)
+    ShowOnlyWhileDegraded(accent, gate)
     AddPageControl(pageKey, accent)
 
     body := MainGui.AddText("x252 y" (y + 11) " w704 h20 BackgroundFDF0DE", message)
     body.SetFont("s10 c5C3600", "Segoe UI")
-    ShowOnlyWhileDegraded(body)
+    ShowOnlyWhileDegraded(body, gate)
     AddPageControl(pageKey, body)
+}
+
+; Hover-tooltip voor een control via één gedeeld Win32-tooltipvenster.
+; TTF_SUBCLASS laat het tooltipvenster zelf de muisberichten van het
+; control onderscheppen, zodat er geen eigen WM_MOUSEMOVE-afhandeling nodig
+; is. Een Text-control heeft daarvoor SS_NOTIFY (0x100) nodig.
+AddControlTooltip(ctrl, text) {
+    global MainGui, ControlTooltipHwnd
+
+    if !ControlTooltipHwnd {
+        ; WS_EX_TOPMOST; WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP; CW_USEDEFAULT
+        ControlTooltipHwnd := DllCall(
+            "CreateWindowEx", "UInt", 0x8, "Str", "tooltips_class32", "Ptr", 0,
+            "UInt", 0x80000003,
+            "Int", 0x80000000, "Int", 0x80000000, "Int", 0x80000000, "Int", 0x80000000,
+            "Ptr", MainGui.Hwnd, "Ptr", 0, "Ptr", 0, "Ptr", 0, "Ptr"
+        )
+        if !ControlTooltipHwnd
+            return
+        ; TTM_SETMAXTIPWIDTH: lange teksten afbreken in plaats van één brede regel.
+        DllCall("SendMessage", "Ptr", ControlTooltipHwnd, "UInt", 0x418, "Ptr", 0, "Ptr", 320)
+    }
+
+    ; TOOLINFOW: cbSize, uFlags, hwnd, uId, rect, hinst, lpszText, lParam, lpReserved.
+    toolInfo := Buffer(24 + 6 * A_PtrSize, 0)
+    NumPut("UInt", toolInfo.Size, toolInfo, 0)
+    NumPut("UInt", 0x11, toolInfo, 4)   ; TTF_IDISHWND | TTF_SUBCLASS
+    NumPut("Ptr", MainGui.Hwnd, toolInfo, 8)
+    NumPut("Ptr", ctrl.Hwnd, toolInfo, 8 + A_PtrSize)
+    NumPut("Ptr", StrPtr(text), toolInfo, 24 + 3 * A_PtrSize)
+    ; TTM_ADDTOOLW; het tooltipvenster kopieert de tekst zelf.
+    DllCall("SendMessage", "Ptr", ControlTooltipHwnd, "UInt", 0x432, "Ptr", 0, "Ptr", toolInfo)
 }
 
 SetCueText(editCtrl, text) {
@@ -2336,11 +2661,7 @@ ShowPage(pageKey, *) {
         pageVisible := key = pageKey
         for _, ctrl in controls {
             gate := HasProp(ctrl, "_degradedGate") ? ctrl._degradedGate : ""
-            show := pageVisible
-            if gate = "hide-while-degraded" && !StorageAllReady
-                show := false
-            else if gate = "show-only-while-degraded" && StorageAllReady
-                show := false
+            show := pageVisible && IsDegradedGateOpen(gate)
             ctrl.Opt(show ? "-Hidden" : "+Hidden")
         }
     }
@@ -2369,6 +2690,8 @@ ShowPage(pageKey, *) {
         ReevaluateTipBannerCondition()
     } else if pageKey = "help"
         RefreshHelpAccordion()
+    else if pageKey = "over"
+        RefreshAboutInstallationId()
 
     ; De onboardingtip-balk staat buiten Pages[]/de gating hierboven (zie
     ; ApplyTipBannerVisibility()): elke paginawissel moet 'm alsnog tonen of
@@ -2570,19 +2893,45 @@ RefreshRegistrationTexts() {
 
 RefreshSidebarStatuses() {
     global State, SidebarPhoneDot, SidebarPhoneText, SidebarTextDot, SidebarTextText, C, StorageAllReady
+    global CallActionSettingsKnown
 
     if !StorageAllReady {
-        ; Beide indicatoren lezen State-velden (CallAction/TextReplacement)
-        ; die pas betrouwbaar zijn zodra alle opslag is geladen. Telefonie-
-        ; koppeling zelf werkt intussen gewoon door (zie de registratiekaart
-        ; op de Overzicht-pagina); dit stipje gaat specifiek over of DocBot
-        ; al weet wát er met een herkend nummer moet gebeuren.
-        SidebarPhoneDot.SetFont("s8 cF08200", "Segoe UI")
-        SidebarPhoneText.Value := "Laden…"
+        ; Alle telefonie-instellingen (Belactie, snelkiesnummers,
+        ; sms-standaardteksten) staan in het register (D-075/D-078) en zijn
+        ; meestal ook tijdens degraded mode al geladen: dan is Telefonie
+        ; gewoon volledig beschikbaar. Alleen zolang een van die drie nog
+        ; ontbreekt (eerste start na de update tijdens een storing) is
+        ; telefonie "Beperkt". "Niet gekoppeld" is altijd betrouwbaar.
+        if IsTelephonyStorageReady() {
+            RefreshSidebarPhoneStatus()
+        } else if CallActionSettingsKnown && State["CallAction"] = 0 {
+            SidebarPhoneDot.SetFont("s8 c" C["Danger"], "Segoe UI")
+            SidebarPhoneText.Value := "Inactief"
+        } else if Trim(State["IPT"]["UserTel"]) = "" {
+            SidebarPhoneDot.SetFont("s8 c" C["Danger"], "Segoe UI")
+            SidebarPhoneText.Value := "Niet gekoppeld"
+        } else {
+            SidebarPhoneDot.SetFont("s8 cF08200", "Segoe UI")
+            SidebarPhoneText.Value := "Beperkt"
+        }
         SidebarTextDot.SetFont("s8 cF08200", "Segoe UI")
         SidebarTextText.Value := "Laden…"
         return
     }
+
+    RefreshSidebarPhoneStatus()
+
+    if State["TextReplacement"] {
+        SidebarTextDot.SetFont("s8 c" C["Success"], "Segoe UI")
+        SidebarTextText.Value := "Actief"
+    } else {
+        SidebarTextDot.SetFont("s8 c" C["Danger"], "Segoe UI")
+        SidebarTextText.Value := "Inactief"
+    }
+}
+
+RefreshSidebarPhoneStatus() {
+    global State, SidebarPhoneDot, SidebarPhoneText, C
 
     if State["CallAction"] = 0 {
         SidebarPhoneDot.SetFont("s8 c" C["Danger"], "Segoe UI")
@@ -2593,14 +2942,6 @@ RefreshSidebarStatuses() {
     } else {
         SidebarPhoneDot.SetFont("s8 c" C["Success"], "Segoe UI")
         SidebarPhoneText.Value := "Actief"
-    }
-
-    if State["TextReplacement"] {
-        SidebarTextDot.SetFont("s8 c" C["Success"], "Segoe UI")
-        SidebarTextText.Value := "Actief"
-    } else {
-        SidebarTextDot.SetFont("s8 c" C["Danger"], "Segoe UI")
-        SidebarTextText.Value := "Inactief"
     }
 }
 
@@ -2631,13 +2972,26 @@ RefreshUsageStatistics() {
         OverviewLongHotstringActionsText.Value := Telemetry_GetLongHotstringActions()
     if IsObject(OverviewSmsActionsText)
         OverviewSmsActionsText.Value := Telemetry_GetSmsActions()
+
+    ; Een tip-conditie ("teller = 0") kan hierdoor net zijn vervallen zonder
+    ; dat de gebruiker via ShowPage() naar Overzicht is genavigeerd (bijv.
+    ; een lange hotstring uitvoeren terwijl Overzicht al de actieve pagina
+    ; is): zonder deze aanroep bleef de balk dan tonen terwijl de teller al
+    ; hoger dan 0 stond. Zie ReevaluateTipBannerCondition().
+    ; Telemetry_TryLoadCounters() (Telemetry.ahk) roept deze functie ook aan
+    ; zodra de echte, opgeslagen tellers laat bevestigen — dat kan al vóór
+    ; BuildMainGui() synchroon gebeuren, wanneer de tip-balk nog niet bestaat.
+    if IsObject(OverviewPhoneActionsText) {
+        ReevaluateTipBannerCondition()
+        ApplyTipBannerVisibility()
+    }
 }
 
 CallActionChanged(value, *) {
     global State
 
     State["CallAction"] := NormalizeCallAction(value)
-    SaveAppSettings()
+    SaveCallActionSettings()
     RefreshSidebarStatuses()
     BuildTrayMenu()
 }
@@ -2798,7 +3152,7 @@ SaveSpeedDialFromForm(*) {
     RefreshSpeedDialList()
     SpeedDialLV.Modify(savedRow, "Select Focus Vis")
     FillSpeedDialFormFromSelection()
-    SaveSpeedDialToJson(DefaultSpeedDialFile, false)
+    SaveSpeedDialEntries()
     BuildTrayMenu()
 }
 
@@ -2814,7 +3168,7 @@ DeleteSelectedSpeedDial(*) {
         SpeedDialEntries.RemoveAt(row)
         RefreshSpeedDialList()
         NewSpeedDial()
-        SaveSpeedDialToJson(DefaultSpeedDialFile, false)
+        SaveSpeedDialEntries()
         BuildTrayMenu()
     }
 }
@@ -2834,7 +3188,7 @@ MoveSpeedDialUp(*) {
     RefreshSpeedDialList()
     SpeedDialLV.Modify(row - 1, "Select Focus Vis")
     FillSpeedDialFormFromSelection()
-    SaveSpeedDialToJson(DefaultSpeedDialFile, false)
+    SaveSpeedDialEntries()
     BuildTrayMenu()
 }
 
@@ -2853,7 +3207,7 @@ MoveSpeedDialDown(*) {
     RefreshSpeedDialList()
     SpeedDialLV.Modify(row + 1, "Select Focus Vis")
     FillSpeedDialFormFromSelection()
-    SaveSpeedDialToJson(DefaultSpeedDialFile, false)
+    SaveSpeedDialEntries()
     BuildTrayMenu()
 }
 
@@ -2861,8 +3215,113 @@ MoveSpeedDialDown(*) {
 ; IP-TELEFONIE (registratie, polling en bellen)
 ; =============================================================================
 
+; Meermaals gerapporteerde DocBot-vastlopers bleken samen te vallen met
+; precies dit punt: Send() op het IPT-COM-object kan minutenlang blokkeren
+; zonder ooit een fout te geven (zie docs/DECISIONS.md D-067). Een poging om
+; dit met SetTimeouts() te begrenzen (Msxml2.ServerXMLHTTP.6.0) bleek de
+; cookiegebaseerde sessie tussen registreren en pollen te breken en is
+; teruggedraaid — zie de toelichting bij IPTConfig hierboven. De try/catch
+; en de "Send() teruggekeerd/mislukt"-regels hieronder (met verstreken tijd)
+; blijven wél staan: ze bestaan specifiek om een volgend incident te kunnen
+; onderscheiden tussen "Send() zelf hing vast" (geen van beide regels
+; verschijnt) en "Send() keerde terug, iets anders liep vast" (wel de
+; "teruggekeerd"-regel, dan stilte) — beide met onmiddellijke flush, zodat
+; ze een vastloper overleven.
+
+; De StopEventLoop-regressie hierboven werd pas zichtbaar via de
+; responsinhoud (body); de responsheaders zelf — waar een eventuele
+; Set-Cookie zou staan — werden nooit gelogd. Nodig voor het vervolgonderzoek
+; in D-067 (cookie uitlezen/doorsturen): dat vereist eerst te weten óf, en
+; onder welke naam, de server een sessiecookie zet. Label bevat bewust
+; "response", zodat SanitizeStandardLogText() de inhoud in het standaardlog
+; afschermt tot "<responsinhoud niet opgenomen in standaardlog>" — precies
+; zoals nu al met statusregels/response-bodies gebeurt; de werkelijke
+; headerwaarden komen alleen in het uitgebreide log terecht, en alleen ná
+; expliciete toestemming daarvoor. In try/catch: niet elk COM-object dat
+; ooit voor IPTConfig["ComObject"] gekozen kan worden biedt
+; getAllResponseHeaders() gegarandeerd op ieder moment aan.
+LogIPTResponseHeaders(label, request) {
+    try
+        DebugLog("←", label . " response headers", request.getAllResponseHeaders())
+}
+
+; Legt de sessiecookie voor het GetEvent-meldingskanaal vast uit de
+; Set-Cookie-responseheader, zodat die expliciet kan worden meegestuurd bij
+; de volgende aanvraag (zie IPTSessionCookie hierboven en docs/DECISIONS.md
+; D-067) — in plaats van te vertrouwen op impliciete, COM-object-afhankelijke
+; cookie-opslag. Bewaart alleen het naam=waarde-deel vóór de eerste ";": een
+; Cookie-requestheader hoort geen responsattributen (expires/path/...) te
+; bevatten. Bij meerdere Set-Cookie-headers in één respons geeft
+; getResponseHeader() ze mogelijk kommagescheiden terug — komt in de
+; praktijk niet voor (de server zet er hier één), maar zou deze eenvoudige
+; parse wel kunnen verstoren. Laat een eerder vastgelegde cookie ongemoeid
+; als deze respons er zelf geen heeft (bijv. een foutrespons), in plaats van
+; 'm leeg te maken.
+CaptureIPTSessionCookie(request) {
+    global IPTSessionCookie
+
+    try
+        setCookie := request.getResponseHeader("Set-Cookie")
+    catch
+        return
+
+    if setCookie = ""
+        return
+
+    semicolonPos := InStr(setCookie, ";")
+    newCookie := semicolonPos ? SubStr(setCookie, 1, semicolonPos - 1) : setCookie
+
+    ; Alleen bij een echte wijziging naar het register schrijven — de
+    ; server stuurt op vrijwel elke respons een Set-Cookie met dezelfde
+    ; waarde (alleen expires schuift op), dus dit is in de praktijk een
+    ; zeldzame write, niet eentje per poll.
+    if newCookie != IPTSessionCookie {
+        IPTSessionCookie := newCookie
+        SavePersistedIPTSessionCookie(newCookie)
+    }
+}
+
+; Logt alleen de headers die DocBot zelf expliciet meestuurt
+; (Accept-Language, en de sessiecookie zodra die bekend is) — niet wat
+; WinInet/WinHTTP zelf automatisch kan toevoegen (bijv. een NTLM-
+; onderhandeling voor Windows-integrated authenticatie): geen van de
+; IPT-COM-objecten biedt een manier om de werkelijk verzonden headers terug
+; te lezen. Voor dát verschil (zie docs/DECISIONS.md D-067, de vraag hoe de
+; koppeling serverzijdig blijft bestaan) is een pakket-niveau tool (bijv.
+; Fiddler/Wireshark) op de Windows-machine nodig — niet iets wat DocBot
+; vanuit zijn eigen COM-aanroepen kan laten zien.
+LogIPTRequestHeaders(label) {
+    global IPTSessionCookie, IPTLegacyClientHeaders
+
+    text := "Accept-Language: nl-NL"
+    for name, value in IPTLegacyClientHeaders
+        text .= "`r`n" . name . ": " . value
+    if IPTSessionCookie != ""
+        text .= "`r`nCookie: " . IPTSessionCookie
+
+    DebugLog("→", label . " request headers", text)
+}
+
+; Zet expliciete time-outs op een IPT-COM-verzoek, in try/catch: niet elk
+; COM-object dat ooit voor IPTConfig["ComObject"] gekozen kan worden
+; ondersteunt SetTimeouts() (alleen WinHttp.WinHttpRequest en
+; Msxml2.ServerXMLHTTP doen dat — zie de toelichting bij IPTConfig).
+; Ontbreekt de methode, dan gaat het verzoek gewoon zonder expliciete
+; time-out door (het oude gedrag) in plaats van te mislukken op een
+; ontbrekende COM-methode.
+ApplyIPTTimeouts(request, timeouts) {
+    try
+        request.SetTimeouts(timeouts[1], timeouts[2], timeouts[3], timeouts[4])
+}
+
+ApplyIPTLegacyHeaders(request) {
+    global IPTLegacyClientHeaders
+    for name, value in IPTLegacyClientHeaders
+        request.SetRequestHeader(name, value)
+}
+
 IPT_callNumber(telNummer := "", isRegistrationCall := false) {
-    global IPTConfig, IPTDialRequest, State
+    global IPTConfig, IPTDialRequest, State, IPTSessionCookie
 
     if telNummer = "" || telNummer <= 0
         return
@@ -2881,12 +3340,34 @@ IPT_callNumber(telNummer := "", isRegistrationCall := false) {
         . "&" . IPTConfig["DialPageSidParam"] . "=0." . A_TickCount . A_TimeIdle
 
     DebugLog("→", IPTConfig["DialPage"], url)
+    FlushDebugLog()
 
     IPTDialRequest := ComObject(IPTConfig["ComObject"])
     IPTDialRequest.Open("POST", url, true)
     IPTDialRequest.SetRequestHeader("Accept-Language", "nl-NL")
+    ApplyIPTLegacyHeaders(IPTDialRequest)
+    if IPTSessionCookie != ""
+        IPTDialRequest.SetRequestHeader("Cookie", IPTSessionCookie)
+    ApplyIPTTimeouts(IPTDialRequest, IPTConfig["RequestTimeoutsMs"])
     IPTDialRequest.onreadystatechange := IPT_DialResponse
-    IPTDialRequest.Send("")
+    LogIPTRequestHeaders(IPTConfig["DialPage"])
+
+    sendStartedAt := A_TickCount
+    try {
+        IPTDialRequest.Send("")
+    } catch as sendError {
+        DebugLog(
+            "✕",
+            IPTConfig["DialPage"] . " Send() mislukt",
+            "Na " . (A_TickCount - sendStartedAt) . "ms: " . sendError.Message
+        )
+        FlushDebugLog()
+        ShowNotification("Er is een fout opgetreden bij het bellen.", 4000, "error")
+        return
+    }
+    DebugLog("✓", IPTConfig["DialPage"] . " Send() teruggekeerd", "Na " . (A_TickCount - sendStartedAt) . "ms.")
+    FlushDebugLog()
+
     Telemetry_RecordPhoneAction()
     RefreshUsageStatistics()
 }
@@ -2904,6 +3385,8 @@ IPT_DialResponse() {
 
     try {
         DebugLog("←", IPTConfig["DialPage"] . " status " . IPTDialRequest.status, IPTDialRequest.ResponseText)
+        LogIPTResponseHeaders(IPTConfig["DialPage"], IPTDialRequest)
+        CaptureIPTSessionCookie(IPTDialRequest)
 
         if InStr(IPTDialRequest.ResponseText, "ERROR")
             ShowNotification("Er is een fout opgetreden bij het bellen.", 4000, "error")
@@ -2917,18 +3400,41 @@ IPT_DialResponse() {
 ; cooldown staat terwijl de gebruiker nog niets heeft geklikt. Een
 ; handmatige klik (via RefreshRegistrationStatus()) roept dit zonder
 ; argument aan en start de cooldown dus wel, zoals voorheen.
+; Zie de toelichting bij IPT_callNumber() over het waarom van de
+; try/catch en de "Send() teruggekeerd/mislukt"-regels hieronder.
 IPT_register(startCooldown := true) {
-    global IPTConfig, State, IPTRegisterRequest
+    global IPTConfig, State, IPTRegisterRequest, IPTSessionCookie
 
     url := IPTConfig["URL"] . IPTConfig["AllocatePage"] . "?sid=0." . A_TickCount . A_TimeIdle
 
     DebugLog("→", IPTConfig["AllocatePage"], url)
+    FlushDebugLog()
 
     IPTRegisterRequest := ComObject(IPTConfig["ComObject"])
     IPTRegisterRequest.Open("POST", url, true)
     IPTRegisterRequest.SetRequestHeader("Accept-Language", "nl-NL")
+    ApplyIPTLegacyHeaders(IPTRegisterRequest)
+    if IPTSessionCookie != ""
+        IPTRegisterRequest.SetRequestHeader("Cookie", IPTSessionCookie)
+    ApplyIPTTimeouts(IPTRegisterRequest, IPTConfig["RequestTimeoutsMs"])
     IPTRegisterRequest.onreadystatechange := IPT_RegisterResponse
-    IPTRegisterRequest.Send("")
+    LogIPTRequestHeaders(IPTConfig["AllocatePage"])
+
+    sendStartedAt := A_TickCount
+    try {
+        IPTRegisterRequest.Send("")
+    } catch as sendError {
+        DebugLog(
+            "✕",
+            IPTConfig["AllocatePage"] . " Send() mislukt",
+            "Na " . (A_TickCount - sendStartedAt) . "ms: " . sendError.Message
+        )
+        FlushDebugLog()
+        ShowNotification("Aanmelden bij de telefonieserver is mislukt.", 4000, "error")
+        return
+    }
+    DebugLog("✓", IPTConfig["AllocatePage"] . " Send() teruggekeerd", "Na " . (A_TickCount - sendStartedAt) . "ms.")
+    FlushDebugLog()
 
     ; Herstart de poll-keten als die gestopt was (bijv. na een eerdere
     ; StopEventLoop). Alleen opnieuw starten als hij niet al loopt, anders
@@ -2959,6 +3465,8 @@ IPT_RegisterResponse() {
 
     try {
         DebugLog("←", IPTConfig["AllocatePage"] . " status " . IPTRegisterRequest.status, IPTRegisterRequest.ResponseText)
+        LogIPTResponseHeaders(IPTConfig["AllocatePage"], IPTRegisterRequest)
+        CaptureIPTSessionCookie(IPTRegisterRequest)
 
         if InStr(IPTRegisterRequest.ResponseText, "ERROR")
             ShowNotification("Aanmelden bij de telefonieserver is mislukt.", 4000, "error")
@@ -2998,8 +3506,21 @@ UpdateRegisterButtonState() {
     }
 }
 
+; Zie de toelichting bij IPT_callNumber() over het waarom van de
+; try/catch en de "Send() teruggekeerd/mislukt"-regels hieronder. Anders dan
+; bij registreren/bellen mag de pollketen bij een mislukte Send() nooit
+; stilzwijgend stoppen: zonder herplanning ontvangt DocBot tot een herstart
+; geen telefonie-events meer. Zelfde "opnieuw plannen na deze ronde"-patroon
+; als IPT_PollResponse() al bij een ontvangen (ook een foutieve) respons
+; toepast.
+;
+; Critical voorkomt dat een timer-tick of een COM-callback deze functie
+; halverwege onderbreekt — nodig omdat IPTPollRequest een gedeelde global
+; is; zie de toelichting bij IPTPollInFlight hierboven.
 IPT_poller() {
-    global IPTConfig, State, IPTPollRequest
+    Critical
+
+    global IPTConfig, State, IPTPollRequest, IPTSessionCookie, IPTPollInFlight
 
     UpdateRegisterButtonState()
 
@@ -3008,39 +3529,80 @@ IPT_poller() {
         return
     }
 
+    if IPTPollInFlight  ; Vorige aanvraag nog niet afgerond, zie IPTPollInFlight.
+        return
+
     url := IPTConfig["URL"] . IPTConfig["EventPage"] . "?sid=0." . A_TickCount . A_TimeIdle
 
     DebugLog("→", IPTConfig["EventPage"], url)
+    FlushDebugLog()
 
     IPTPollRequest := ComObject(IPTConfig["ComObject"])
     IPTPollRequest.Open("POST", url, true)
     IPTPollRequest.SetRequestHeader("Accept-Language", "nl-NL")
+    ApplyIPTLegacyHeaders(IPTPollRequest)
+    if IPTSessionCookie != ""
+        IPTPollRequest.SetRequestHeader("Cookie", IPTSessionCookie)
+    ApplyIPTTimeouts(IPTPollRequest, IPTConfig["PollTimeoutsMs"])
+    IPTPollRequest.onreadystatechange := IPT_PollResponse
 
-    if IPTConfig["ComObject"] = "WinHttp.WinHttpRequest.5.1"
-        IPTPollRequest.OnResponseDataAvailable := IPT_PollResponse
-    else
-        IPTPollRequest.onreadystatechange := IPT_PollResponse
+    LogIPTRequestHeaders(IPTConfig["EventPage"])
 
-    IPTPollRequest.Send("")
+    IPTPollInFlight := true
+
+    sendStartedAt := A_TickCount
+    try {
+        IPTPollRequest.Send("")
+    } catch as sendError {
+        IPTPollInFlight := false
+        DebugLog(
+            "✕",
+            IPTConfig["EventPage"] . " Send() mislukt",
+            "Na " . (A_TickCount - sendStartedAt) . "ms: " . sendError.Message
+        )
+        FlushDebugLog()
+
+        if State["IPT"]["NeedUpdate"] > -1
+            SetTimer IPT_poller, -10
+        return
+    }
+    DebugLog("✓", IPTConfig["EventPage"] . " Send() teruggekeerd", "Na " . (A_TickCount - sendStartedAt) . "ms.")
+    FlushDebugLog()
 }
 
+; Critical + de IPTPollInFlight-controle hieronder voorkomen dat deze
+; callback tweemaal voor dezelfde afgeronde respons verwerkt wordt (zie de
+; toelichting bij IPTPollInFlight hierboven). De buitenste try/catch is
+; nieuw: .status/.ResponseText/getAllResponseHeaders() konden bij die
+; dubbele afvuring een COM-fout geven ("data ... not yet available") die
+; zonder afvangen deze functie halverwege afbrak — vóór de herplanning
+; onderaan — en zo de pollketen stil en blijvend liet stoppen.
 IPT_PollResponse() {
-    global IPTConfig, State, IPTPollRequest
+    Critical
+
+    global IPTConfig, State, IPTPollRequest, IPTPollInFlight
 
     if IPTPollRequest.readyState != 4  ; Nog niet klaar, callback vuurt opnieuw.
         return
 
-    if IPTPollRequest.status != 200 && IPTPollRequest.status != 201 {
-        DebugLog("←", IPTConfig["EventPage"] . " FOUT status " . IPTPollRequest.status, "")
-    } else {
-        DebugLog("←", IPTConfig["EventPage"] . " status " . IPTPollRequest.status, IPTPollRequest.ResponseText)
+    if !IPTPollInFlight  ; Al verwerkt (dubbele afvuring voor dezelfde respons).
+        return
+    IPTPollInFlight := false
 
-        ; Onbekende/afwijkende XML-structuur mag de poller nooit laten
-        ; crashen — bij een fout loggen we de ruwe respons en gaan we door.
-        try {
-            xml := IPTPollRequest.responseXML
-            if IsObject(xml) {
-                root := xml.documentElement
+    try {
+        LogIPTResponseHeaders(IPTConfig["EventPage"], IPTPollRequest)
+        CaptureIPTSessionCookie(IPTPollRequest)
+
+        if IPTPollRequest.status != 200 && IPTPollRequest.status != 201 {
+            DebugLog("←", IPTConfig["EventPage"] . " FOUT status " . IPTPollRequest.status, "")
+        } else {
+            DebugLog("←", IPTConfig["EventPage"] . " status " . IPTPollRequest.status, IPTPollRequest.ResponseText)
+
+            ; Onbekende/afwijkende XML-structuur mag de poller nooit laten
+            ; crashen — bij een fout loggen we de ruwe respons en gaan we door.
+            try {
+                diagnose := ""
+                root := GetIPTEventRoot(IPTPollRequest, &diagnose)
                 if IsObject(root) {
                     eventName := root.getAttribute("Name")
 
@@ -3049,24 +3611,36 @@ IPT_PollResponse() {
                             ; niets te doen, keep-alive
                         case "StopEventLoop":
                             State["IPT"]["NeedUpdate"] := -1
+                            LogIPTEvent(eventName, diagnose)
                         case "SetUpperText":
                             msgNode := root.selectSingleNode("Message")
-                            if IsObject(msgNode)
+                            if IsObject(msgNode) {
                                 ParsePhoneNumbersFromMessage(msgNode.text)
+                                LogIPTEvent(eventName, JoinIPTEventDetails(diagnose, DescribeIPTEventMessage(msgNode.text)))
+                            } else {
+                                LogIPTEvent(eventName, JoinIPTEventDetails(diagnose, "Geen Message-element in het event."))
+                            }
                         case "ShowAlert":
+                            LogIPTEvent(eventName, diagnose)
                             msgNode := root.selectSingleNode("Text")
                             if IsObject(msgNode)
                                 ShowNotification(msgNode.text, 4000, "info")
+                        default:
+                            LogIPTEvent(eventName = "" ? "(zonder naam)" : eventName, diagnose)
                     }
+                } else {
+                    LogIPTEvent("(geen leesbaar event)", diagnose)
                 }
+            } catch as err {
+                DebugLog("←", IPTConfig["EventPage"] . " PARSE-FOUT: " . err.Message, IPTPollRequest.ResponseText)
             }
-        } catch as err {
-            DebugLog("←", IPTConfig["EventPage"] . " PARSE-FOUT: " . err.Message, IPTPollRequest.ResponseText)
-        }
 
-        RefreshRegistrationTexts()
-        RefreshSidebarStatuses()
-        BuildTrayMenu()
+            RefreshRegistrationTexts()
+            RefreshSidebarStatuses()
+            BuildTrayMenu()
+        }
+    } catch as err {
+        DebugLog("←", IPTConfig["EventPage"] . " RESPONS-FOUT: " . err.Message, "")
     }
 
     ; Poll-keten voortzetten: pas ná afronding van deze aanvraag een nieuwe
@@ -3074,6 +3648,124 @@ IPT_PollResponse() {
     ; dan één het event-endpoint-aanvraag tegelijk onderweg is.
     if State["IPT"]["NeedUpdate"] > -1
         SetTimer IPT_poller, -10
+}
+
+; Geeft het hoofdelement van een GetEvent.xml-respons terug. Eerst via
+; responseXML; Msxml2.ServerXMLHTTP.6.0 vult dat alleen als de server een
+; XML-Content-Type meestuurt en het document in één keer kan parsen. Bij de
+; 2.5-RC bleken juist de events direct na het opstarten (o.a. de
+; koppelbevestiging) daar leeg te blijven, terwijl keep-alives wel slaagden;
+; het resultaat was "Geen / Geen" tot een handmatige verversing. Daarom
+; valt DocBot terug op het zelf parsen van ResponseText, en daarna nog eens
+; zonder XML-declaratie (een afwijkende encoding-declaratie laat loadXML()
+; op een al gedecodeerde tekst falen). diagnose beschrijft alleen
+; technische kenmerken, nooit de inhoud; leeg als responseXML gewoon werkte.
+GetIPTEventRoot(request, &diagnose) {
+    diagnose := ""
+
+    try {
+        xml := request.responseXML
+        if IsObject(xml) && IsObject(xml.documentElement)
+            return xml.documentElement
+    }
+
+    text := ""
+    try text := request.ResponseText
+    contentType := ""
+    try contentType := request.getResponseHeader("Content-Type")
+    contentEncoding := ""
+    try contentEncoding := request.getResponseHeader("Content-Encoding")
+
+    trimmed := LTrim(text, " `t`r`n" . Chr(0xFEFF))
+    diagnose := "responseXML leeg; " . StrLen(text) . " tekens; Content-Type: "
+        . (contentType = "" ? "(geen)" : contentType)
+        . "; Content-Encoding: " . (contentEncoding = "" ? "(geen)" : contentEncoding)
+        . "; begint met '<': " . (SubStr(trimmed, 1, 1) = "<" ? "ja" : "nee")
+        . "; XML-declaratie: " . (SubStr(trimmed, 1, 5) = "<?xml" ? "ja" : "nee") . "."
+
+    if trimmed = ""
+        return ""
+
+    reason := ""
+    root := LoadIPTEventXml(trimmed, &reason)
+    if IsObject(root) {
+        diagnose .= "`r`nZelf geparsed uit de responstekst."
+        return root
+    }
+
+    if SubStr(trimmed, 1, 5) = "<?xml" && (declEnd := InStr(trimmed, "?>")) {
+        reason2 := ""
+        root := LoadIPTEventXml(LTrim(SubStr(trimmed, declEnd + 2), " `t`r`n"), &reason2)
+        if IsObject(root) {
+            diagnose .= "`r`nZelf geparsed na het weglaten van de XML-declaratie (eerste poging: " . reason . ")."
+            return root
+        }
+        reason .= " / zonder declaratie: " . reason2
+    }
+
+    diagnose .= "`r`nOok zelf parsen mislukt: " . reason
+    return ""
+}
+
+LoadIPTEventXml(text, &reason) {
+    reason := ""
+    try {
+        doc := ComObject("Msxml2.DOMDocument.6.0")
+        doc.async := false
+        if doc.loadXML(text) && IsObject(doc.documentElement)
+            return doc.documentElement
+        reason := Trim(doc.parseError.reason, " `t`r`n")
+            . " (code " . Format("0x{:08X}", doc.parseError.errorCode & 0xFFFFFFFF) . ")"
+    } catch as err {
+        reason := err.Message
+    }
+    return ""
+}
+
+JoinIPTEventDetails(first, second) {
+    if first = ""
+        return second
+    if second = ""
+        return first
+    return first . "`r`n" . second
+}
+
+; Diagnostiek voor de standaardlog: welk telefonie-event binnenkwam en wat
+; DocBot daaruit heeft overgenomen, zonder de berichttekst of nummers zelf.
+; Keep-alives (NULL) worden niet gelogd; de poll-regels tonen die al. Het
+; label bevat bewust geen "status"/"response"/"headers", anders schermt
+; SanitizeStandardLogText() de hele regel af.
+LogIPTEvent(eventName, detail := "") {
+    global State
+
+    tekst := "Event: " . eventName . "."
+    if detail != ""
+        tekst .= "`r`n" . detail
+    tekst .= "`r`nNa verwerking: toestelnummer "
+        . (Trim(State["IPT"]["UserTel"]) != "" ? "bekend" : "leeg")
+        . ", koppelnummer "
+        . (Trim(State["IPT"]["UpdateTel"]) != "" ? "bekend" : "leeg") . "."
+
+    DebugLog("i", "Telefonie-event", tekst)
+}
+
+; Beschrijft de vorm van een SetUpperText-bericht zonder inhoud: lengte, de
+; lengtes van de cijferreeksen en of de toestel- (4 cijfers) en
+; koppelnummerpatronen (7 cijfers) uit ParsePhoneNumbersFromMessage()
+; overeenkomen. Daarmee is te zien waarom een nummer wel of niet herkend is.
+DescribeIPTEventMessage(messageText) {
+    runLengths := ""
+    pos := 1
+    while pos := RegExMatch(messageText, "\d+", &run, pos) {
+        runLengths .= (runLengths = "" ? "" : ", ") . run.Len
+        pos += run.Len
+    }
+
+    return "Bericht: " . StrLen(messageText) . " tekens; cijferreeksen: "
+        . (runLengths = "" ? "geen" : runLengths)
+        . "; toestelpatroon " . (RegExMatch(messageText, "[^0-9]([0-9]{4})[^0-9]") ? "herkend" : "niet herkend")
+        . ", koppelnummerpatroon " . (RegExMatch(messageText, "[^0-9]([0-9]{7})[^0-9]") ? "herkend" : "niet herkend")
+        . "."
 }
 
 ; Bevat de bestaande regex-logica, nu toegepast op de geëxtraheerde
@@ -3448,6 +4140,7 @@ SanitizeStandardLogText(label, tekst) {
         && (
             InStr(labelLower, " status ")
             || InStr(labelLower, "response")
+            || InStr(labelLower, "headers")
             || InStr(labelLower, "parse-fout")
         )
         return "<responsinhoud niet opgenomen in standaardlog>"
@@ -4801,8 +5494,36 @@ ReadClipboardTextSafely() {
     return ""
 }
 
+; Procesnaam en titel van het voorgrondvenster, best effort. Een leeg
+; resultaat betekent "onbekend" en laat de klembordherkenning ongemoeid.
+GetForegroundWindowInfo() {
+    info := Map("Process", "", "Title", "")
+    try {
+        hwnd := WinExist("A")
+        if hwnd {
+            info["Process"] := WinGetProcessName("ahk_id " hwnd)
+            info["Title"] := WinGetTitle("ahk_id " hwnd)
+        }
+    }
+    return info
+}
+
+; Geeft de Name van de eerste bron in sources die bij dit venster past, of ""
+; als geen bron past. Pure functie (getest in tests/SelfTests.ahk).
+MatchIgnoredClipboardSource(sources, processName, windowTitle) {
+    if processName = "" || windowTitle = ""
+        return ""
+    for _, source in sources {
+        if StrLower(processName) != StrLower(source["Process"])
+            continue
+        if RegExMatch(windowTitle, source["TitlePattern"])
+            return source["Name"]
+    }
+    return ""
+}
+
 ClipBoardPoller() {
-    global State, StorageAllReady, PhoneActionDialogState
+    global State, StorageAllReady, PhoneActionDialogState, ClipboardIgnoredSources, CallActionSettingsKnown
     static lastSeq := DllCall("GetClipboardSequenceNumber")  ; voorkomt dat de klembordinhoud bij opstarten al wordt opgepakt
 
     seq := DllCall("GetClipboardSequenceNumber")
@@ -4810,6 +5531,11 @@ ClipBoardPoller() {
         return
 
     lastSeq := seq
+
+    ; Het voorgrondvenster bewust vóór de leesvertraging vastleggen: dat ligt
+    ; het dichtst bij het moment van kopiëren, voordat de gebruiker
+    ; bijvoorbeeld al naar HiX is gewisseld.
+    sourceWindow := GetForegroundWindowInfo()
 
     clipboardText := ReadClipboardTextSafely()
 
@@ -4834,18 +5560,15 @@ ClipBoardPoller() {
     if externalTel = "" && internalTel = ""
         return
 
-    if !StorageAllReady {
-        ; CallAction en de andere instellingen die de belactie-flow
-        ; hieronder gebruikt zijn nog niet betrouwbaar geladen. Niet
-        ; stilzwijgend niets doen (dat lijkt alsof DocBot het nummer niet
-        ; heeft gezien) en niet handelen op een mogelijk onjuiste
-        ; standaardwaarde: laat het via een korte melding weten. Zie ook de
-        ; banner op de Overzicht-pagina.
-        ShowNotification(
-            "Telefoonnummer herkend, maar instellingen laden nog. Probeer het over een moment opnieuw.",
-            5000,
-            "warning"
-        )
+    ; Een nummer dat uit een genegeerde bron (TeleQ) komt, is een
+    ; opzoeknummer en nooit een belopdracht: volledig negeren, vóór elke
+    ; melding, duplicaatcontrole of belactie, en zonder een openstaand
+    ; belvenster voor een ander nummer te sluiten (docs/DECISIONS.md D-072).
+    ignoredSource := MatchIgnoredClipboardSource(
+        ClipboardIgnoredSources, sourceWindow["Process"], sourceWindow["Title"]
+    )
+    if ignoredSource != "" {
+        DebugLog("i", "Klembordnummer", "Genegeerd: gekopieerd vanuit " ignoredSource " (opzoeknummer, geen belopdracht).")
         return
     }
 
@@ -4861,6 +5584,21 @@ ClipBoardPoller() {
     ; gesloten"-melding tot gevolg).
     if IsObject(PhoneActionDialogState) && State["IPT"]["ClipBoardNumber"] = telNummer
         return
+
+    if !StorageAllReady && !CallActionSettingsKnown {
+        ; Degraded mode zonder bekende Belactie (D-074): het register heeft
+        ; nog geen waarde (eerste start na de update, vóór de migratie uit
+        ; settings.ini). Niet handelen op een mogelijk onjuiste
+        ; standaardwaarde, maar terugvallen op het bevestigingsvenster: dat
+        ; belt nooit zonder klik, biedt geen SMS en heeft niets nodig uit de
+        ; opslag die nog laadt. Geldt voor externe én interne nummers. Is de
+        ; Belactie wel bekend (D-075), dan volgt hieronder de gewone flow.
+        CloseExistingPhoneActionDialog()
+        SetClipBoardNumber(telNummer)
+        LogActivityCheckpoint("Belactie bepaald", "Degraded mode: bevestigingsvenster als terugvaloptie.")
+        ShowCallConfirmationDialog()
+        return
+    }
 
     if externalTel != "" {
         SetClipBoardNumber(externalTel)
@@ -4997,7 +5735,9 @@ ShowCallConfirmationDialog() {
 
     number := State["IPT"]["ClipBoardNumber"]
 
-    dlg := Gui("+Owner" MainGui.Hwnd " -MaximizeBox -MinimizeBox", "DocBot - Nummer bellen")
+    ; Eigenaar is het verborgen scriptvenster, niet MainGui: zie
+    ; GetPhoneActionDialogOwnerHwnd().
+    dlg := Gui("+Owner" GetPhoneActionDialogOwnerHwnd() " -MaximizeBox -MinimizeBox", "DocBot - Nummer bellen")
     dlg.BackColor := C["Window"]
     dlg.SetFont("s10 c" C["Text"], "Segoe UI")
 
@@ -5063,7 +5803,9 @@ ShowCallOrSmsChoiceDialog() {
 
     number := State["IPT"]["ClipBoardNumber"]
 
-    dlg := Gui("+Owner" MainGui.Hwnd " -MaximizeBox -MinimizeBox", "DocBot - Belactie")
+    ; Eigenaar is het verborgen scriptvenster, niet MainGui: zie
+    ; GetPhoneActionDialogOwnerHwnd().
+    dlg := Gui("+Owner" GetPhoneActionDialogOwnerHwnd() " -MaximizeBox -MinimizeBox", "DocBot - Belactie")
     dlg.BackColor := C["Window"]
     dlg.SetFont("s10 c" C["Text"], "Segoe UI")
 
@@ -5127,6 +5869,18 @@ ShowCallOrSmsChoiceDialog() {
     DllCall("SetFocus", "ptr", callBtn.Hwnd, "ptr")
 
     RoundControl(numberShell, 16)
+}
+
+; Het bel- en keuzevenster verschijnt boven de applicatie waaruit de
+; gebruiker het nummer kopieerde (bijvoorbeeld HiX). Met MainGui als
+; eigenaar haalde Windows bij het activeren van het venster ook het hele
+; DocBot-hoofdvenster naar voren, en bij het sluiten werd dat hoofdvenster
+; geactiveerd in plaats van de applicatie waar de gebruiker mee bezig was.
+; Het verborgen scriptvenster (A_ScriptHwnd) als eigenaar houdt het
+; venster uit de taakbalk, zonder dat het hoofdvenster meekomt. Zie
+; docs/DECISIONS.md D-080.
+GetPhoneActionDialogOwnerHwnd() {
+    return A_ScriptHwnd
 }
 
 RedrawPhoneActionDialogButtons() {
@@ -5717,6 +6471,21 @@ FillSmsDomFieldWithJavaScript(edge, fieldId, value) {
 FillSmsDefaultTextField(edge, smsConfig) {
     if !smsConfig.Has("TextFieldId") || Trim(smsConfig["TextFieldId"]) = ""
         return
+
+    ; Op de eerste start na de update tijdens een storing zijn de
+    ; SMS-standaardteksten mogelijk nog niet naar het register gemigreerd
+    ; en dus nog niet geladen (D-077/D-078). Dan niet stilzwijgend een leeg tekstveld laten staan,
+    ; alsof er geen standaardtekst is ingesteld, maar het laten weten. Het
+    ; telefoonnummer is op dit punt al ingevuld.
+    if !IsStorageLoaderReady("SMS-standaardteksten") {
+        DebugLog("i", "SMS standaardtekst", "Overgeslagen: SMS-standaardteksten zijn nog niet geladen.")
+        ShowNotification(
+            "Telefoonnummer ingevuld. De standaardtekst is nog niet beschikbaar omdat de instellingen nog laden.",
+            6000,
+            "warning"
+        )
+        return
+    }
 
     defaultText := GetSmsDefaultText(smsConfig["Title"])
     if Trim(defaultText) = ""
@@ -8590,6 +9359,17 @@ RefreshSpeedDialListIfReady() {
 ; (idempotent: veilig om StorageRetry_RunInitialAttempt() twee keer aan te
 ; roepen). Geeft de staat vóór deze poging terug, zodat de aanroeper kan
 ; zien of dit een verse overgang naar "klaar" is.
+; True zodra de lader met deze naam (zie StorageRetryLoaders) geslaagd is.
+IsStorageLoaderReady(name) {
+    global StorageRetryLoaders
+
+    for _, loader in StorageRetryLoaders {
+        if loader["Name"] = name
+            return loader["Ready"]
+    }
+    return false
+}
+
 StorageRetry_AttemptLoader(loader) {
     global StorageRetryCurrentLoaderName
 
@@ -8628,13 +9408,18 @@ StorageRetry_RunInitialAttempt() {
 }
 
 StorageRetry_Tick(*) {
-    global StorageRetryLoaders
+    global StorageRetryLoaders, TelephonyBackupDirty
 
     for loader in StorageRetryLoaders {
         wasReady := StorageRetry_AttemptLoader(loader)
         if loader["Ready"] && !wasReady
             StorageRetry_OnLoaderReady(loader["Name"])
     }
+
+    ; Een laders die nu pas slaagde, kan de reservekopie (D-079) eindelijk
+    ; schrijfbaar maken.
+    if TelephonyBackupDirty
+        SetTimer(WriteTelephonyBackupIfDirty, -2000)
 
     StorageRetry_ScheduleIfNeeded()
 }
@@ -8770,10 +9555,52 @@ StorageRetry_OnLoaderReady(name) {
             RefreshHotstringListIfReady()
         case "Snelkiesnummers":
             RefreshSpeedDialListIfReady()
+            RefreshAfterTelephonyLoaderReady()
         case "SMS-standaardteksten":
-            ; Geen aparte lijstweergave: de Instellingen-pagina leest
-            ; SmsDefaultTexts pas op het moment dat die pagina wordt geopend.
+            RefreshInstellingenSmsFieldIfReady()
+            RefreshAfterTelephonyLoaderReady()
     }
+}
+
+; Snelkiesnummers en SMS-standaardteksten bepalen sinds D-078 zelf de
+; zichtbaarheid van hun pagina-onderdelen en van de snelkiesnummers in het
+; tray-menu. Ververs dat zodra zo'n lader tijdens degraded mode slaagt, in
+; plaats van te wachten tot alle opslag geladen is.
+RefreshAfterTelephonyLoaderReady() {
+    global MainGui, CurrentPage
+
+    if !IsObject(MainGui)
+        return
+
+    if CurrentPage != ""
+        ShowPage(CurrentPage)
+    RefreshSidebarStatuses()
+    BuildTrayMenu()
+}
+
+RefreshInstellingenSmsFieldIfReady() {
+    global InstellingenSmsActionDropDown, InstellingenSmsDefaultTextEdit
+    global InstellingenSmsDefaultTextHint, InstellingenPendingSmsDefaultTexts
+
+    if !IsObject(InstellingenSmsActionDropDown)
+        return
+
+    ApplySmsDefaultTextFieldState(
+        InstellingenSmsActionDropDown,
+        InstellingenSmsDefaultTextEdit,
+        InstellingenSmsDefaultTextHint,
+        InstellingenPendingSmsDefaultTexts
+    )
+}
+
+; True zolang de Belactie, de snelkiesnummers en de SMS-standaardteksten
+; geladen zijn — alles wat telefonie nodig heeft, onafhankelijk van OneDrive.
+IsTelephonyStorageReady() {
+    global CallActionSettingsKnown
+
+    return CallActionSettingsKnown
+        && IsStorageLoaderReady("Snelkiesnummers")
+        && IsStorageLoaderReady("SMS-standaardteksten")
 }
 
 ; =============================================================================
@@ -8832,30 +9659,71 @@ BuildSpeedDialDocument() {
     )
 }
 
+; Snelkiesnummers staan sinds D-078 als één JSON-document in het register
+; (UserRegistryKey, waarde "SpeedDial"), niet meer in speeddial.json op
+; OneDrive. Zo zijn ze ook tijdens een OneDrive-storing beschikbaar.
 InitializeSpeedDialStorage() {
     global DefaultSpeedDialFile, UserDataDir
 
-    if FileExist(DefaultSpeedDialFile)
-        return LoadSpeedDialFromJson(DefaultSpeedDialFile, false)
+    registryText := ReadRegistryDocumentText("SpeedDial")
+    if registryText != ""
+        return LoadSpeedDialFromJsonText(registryText, "het register (SpeedDial)")
+
+    ; Nog niets in het register: eenmalige migratie vanuit het bestand.
+    ; Daarvoor moet de gebruikersmap echt bereikbaar zijn; anders kan een
+    ; nog niet zichtbaar speeddial.json voor een eerste start worden
+    ; aangezien en zou de standaardlijst de echte lijst blokkeren.
+    if !IsStorageLoaderReady("Gebruikersmap")
+        return false
+
+    ; Leeg register maar wel een reservekopie op OneDrive: herstel na een
+    ; reset van de Ivanti-personalisatie (D-079). Gaat vóór de migratie uit
+    ; het oude bestand, want de reservekopie is altijd recenter.
+    backup := ReadTelephonyBackup()
+    if !IsObject(backup) && backup = "unreadable"
+        return false
+    if IsObject(backup) && backup.Has("SpeedDial") && backup["SpeedDial"] is Map {
+        if !LoadSpeedDialFromJsonText(Jxon_Dump(backup["SpeedDial"]), "de reservekopie op OneDrive")
+            return false
+        if !SaveSpeedDialEntries(false)
+            return false
+        RemoveMigratedStorageFile(DefaultSpeedDialFile)
+        try DebugLog("i", "Snelkiesnummers", "Hersteld uit de reservekopie op OneDrive.")
+        return true
+    }
 
     ; Oudere versies gebruikten verschillende bestandsnamen en soms de
-    ; programmamap. Neem de eerste gevonden versie veilig over; het laden
-    ; hieronder migreert vervolgens ook de inhoud naar het actuele schema.
-    legacyCandidates := [
+    ; programmamap. Neem de eerste gevonden versie over; het laden
+    ; migreert vervolgens ook de inhoud naar het actuele schema.
+    sourcePath := ""
+    candidates := [
+        DefaultSpeedDialFile,
         UserDataDir "\snelkiesnummers.json",
         A_ScriptDir "\snelkiesnummers.json",
         A_ScriptDir "\speeddial.json"
     ]
-    for _, legacyPath in legacyCandidates {
-        if !FileExist(legacyPath)
-            continue
-        try FileCopy(legacyPath, DefaultSpeedDialFile, false)
-        if FileExist(DefaultSpeedDialFile)
-            return LoadSpeedDialFromJson(DefaultSpeedDialFile, false)
+    for _, candidate in candidates {
+        if FileExist(candidate) {
+            sourcePath := candidate
+            break
+        }
     }
 
-    ; Bij de eerste start wordt een lege lijst direct aangemaakt.
-    return SaveSpeedDialToJson(DefaultSpeedDialFile, false)
+    if sourcePath != "" {
+        if !LoadSpeedDialFromJson(sourcePath, false)
+            return false
+        if !SaveSpeedDialEntries(false)
+            return false
+        ; Alleen het eigen profielbestand opruimen; legacybestanden op
+        ; andere plekken blijven ongemoeid, zoals voorheen.
+        if sourcePath = DefaultSpeedDialFile
+            RemoveMigratedStorageFile(DefaultSpeedDialFile)
+        try DebugLog("i", "Snelkiesnummers", "Eenmalig van bestand naar het register gemigreerd.")
+        return true
+    }
+
+    ; Eerste start: de standaardlijst direct in het register zetten.
+    return SaveSpeedDialEntries(false)
 }
 
 LoadSpeedDialFromJson(path, showMessage := false) {
@@ -8874,6 +9742,28 @@ LoadSpeedDialFromJson(path, showMessage := false) {
 
     try {
         jsonText := FileRead(path, "UTF-8")
+    } catch as error {
+        ReportStorageError(
+            Format(
+                "Het JSON-bestand kon niet worden geladen.`n`n{1}`n`n{2}",
+                path,
+                error.Message
+            ),
+            showMessage
+        )
+        return false
+    }
+
+    return LoadSpeedDialFromJsonText(jsonText, path, showMessage)
+}
+
+; Parseert een snelkiesnummerdocument (uit het register of, bij de
+; migratie, uit een bestand). Een schema-upgrade wordt meteen in het
+; register opgeslagen (D-078).
+LoadSpeedDialFromJsonText(jsonText, sourceLabel, showMessage := false) {
+    global SpeedDialEntries, SpeedDialSchemaVersion
+
+    try {
         jsonText := LTrim(jsonText, Chr(0xFEFF))
         document := Jxon_Load(&jsonText)
 
@@ -8919,9 +9809,9 @@ LoadSpeedDialFromJson(path, showMessage := false) {
             AddMissingDefaultSpeedDials(SpeedDialEntries)
 
         ; Schema 1 en naamloze legacy-items krijgen standaard actief=true.
-        ; Sla meteen atomisch terug op, inclusief de bestaande .bak-strategie.
+        ; Sla meteen terug op in het register.
         if needsMigration
-            SaveSpeedDialToJson(path, false)
+            SaveSpeedDialEntries(false)
 
         if showMessage {
             MsgBox(
@@ -8929,7 +9819,7 @@ LoadSpeedDialFromJson(path, showMessage := false) {
                     "Snelkiesnummers geladen: {1}`nOvergeslagen: {2}`n`n{3}",
                     loadedEntries.Length,
                     skipped,
-                    path
+                    sourceLabel
                 ),
                 "DocBot - Snelkiesnummers laden",
                 "Iconi"
@@ -8940,8 +9830,8 @@ LoadSpeedDialFromJson(path, showMessage := false) {
     } catch as error {
         ReportStorageError(
             Format(
-                "Het JSON-bestand kon niet worden geladen.`n`n{1}`n`n{2}",
-                path,
+                "De snelkiesnummers konden niet worden geladen uit {1}.`n`n{2}",
+                sourceLabel,
                 error.Message
             ),
             showMessage
@@ -8950,72 +9840,29 @@ LoadSpeedDialFromJson(path, showMessage := false) {
     }
 }
 
-SaveSpeedDialToJson(path, showMessage := false) {
-    path := Trim(path)
-    if path = "" {
-        ReportStorageError("Er is geen JSON-bestand ingesteld.", showMessage)
-        return false
-    }
-
-    tempPath := path ".tmp"
-    backupPath := path ".bak"
-
+SaveSpeedDialEntries(showError := true) {
     try {
-        SplitPath(path, , &directory)
-        if directory != "" && !DirExist(directory)
-            DirCreate(directory)
-
-        document := BuildSpeedDialDocument()
-        jsonText := Jxon_Dump(document, 2)
-
-        if FileExist(tempPath)
-            FileDelete(tempPath)
-
-        FileAppend(jsonText, tempPath, "UTF-8-RAW")
-
-        ; Controleer het tijdelijke bestand vóór het bestaande bestand wordt
-        ; vervangen. Zo blijft de vorige versie intact bij corrupte uitvoer.
-        verifyText := FileRead(tempPath, "UTF-8")
-        verifyDocument := Jxon_Load(&verifyText)
-        if !(verifyDocument is Map) || !verifyDocument.Has("entries")
-            throw Error("Controle van het tijdelijke JSON-bestand is mislukt.")
-
-        if FileExist(path)
-            FileCopy(path, backupPath, true)
-
-        FileMove(tempPath, path, true)
-
-        if showMessage {
-            MsgBox(
-                "Snelkiesnummers opgeslagen.`n`n" path
-                (FileExist(backupPath) ? "`n`nBack-up: " backupPath : ""),
-                "DocBot - Snelkiesnummers opslaan",
-                "Iconi"
-            )
-        }
-
+        WriteRegistryDocument("SpeedDial", BuildSpeedDialDocument(), "entries")
+        ScheduleTelephonyBackup()
         return true
     } catch as error {
-        if FileExist(tempPath)
-            try FileDelete(tempPath)
-
-        ReportStorageError(
-            Format(
-                "De snelkiesnummers konden niet worden opgeslagen.`n`n{1}`n`n{2}",
-                path,
-                error.Message
-            ),
-            showMessage
-        )
+        try DebugLog("✕", "Opslagfout", "Snelkiesnummers niet in het register opgeslagen: " error.Message)
+        if showError
+            ShowNotification(
+                "De snelkiesnummers konden niet worden opgeslagen.`n" error.Message,
+                5000,
+                "error"
+            )
         return false
     }
 }
 
 ; =============================================================================
-; SMS-STANDAARDTEKST — sms-default-texts.json
+; SMS-STANDAARDTEKST — register (SmsDefaultTexts), voorheen sms-default-texts.json
 ; =============================================================================
-; Zelfde opzet als speeddial.json hierboven: schemaVersion + atomair
-; wegschrijven via .tmp/.bak. Functionele sleutel is Title (lowercase,
+; Zelfde opzet als de snelkiesnummers hierboven: schemaVersion, één
+; JSON-document in het register met controle na het schrijven, en een
+; eenmalige migratie vanuit het oude bestand (D-078). Functionele sleutel is Title (lowercase,
 ; getrimd), net als FindSmsCallActionIndexByTitle() elders in dit bestand.
 ; Anders dan package-settings.json wordt hier bewust niets stilzwijgend
 ; verwijderd wanneer een Title niet (meer) voorkomt in de huidige
@@ -9056,14 +9903,46 @@ BuildSmsDefaultTextDocument() {
     return Map("schemaVersion", SmsDefaultTextSchemaVersion, "items", items)
 }
 
+; SMS-standaardteksten staan sinds D-078 als één JSON-document in het
+; register (waarde "SmsDefaultTexts"), niet meer in sms-default-texts.json.
 InitializeSmsDefaultTextStorage() {
     global DefaultSmsDefaultTextFile
 
-    if FileExist(DefaultSmsDefaultTextFile)
-        return LoadSmsDefaultTextsFromJson(DefaultSmsDefaultTextFile, false)
+    registryText := ReadRegistryDocumentText("SmsDefaultTexts")
+    if registryText != ""
+        return LoadSmsDefaultTextsFromJsonText(registryText, "het register (SmsDefaultTexts)")
 
-    ; Bij de eerste start wordt een lege lijst direct aangemaakt.
-    return SaveSmsDefaultTextsToJson(DefaultSmsDefaultTextFile, false)
+    ; Eenmalige migratie vanuit het bestand; zie InitializeSpeedDialStorage()
+    ; voor waarom de gebruikersmap eerst bereikbaar moet zijn.
+    if !IsStorageLoaderReady("Gebruikersmap")
+        return false
+
+    ; Herstel uit de reservekopie gaat vóór de migratie (D-079).
+    backup := ReadTelephonyBackup()
+    if !IsObject(backup) && backup = "unreadable"
+        return false
+    if IsObject(backup) && backup.Has("SmsDefaultTexts") && backup["SmsDefaultTexts"] is Map {
+        if !LoadSmsDefaultTextsFromJsonText(Jxon_Dump(backup["SmsDefaultTexts"]), "de reservekopie op OneDrive")
+            return false
+        if !SaveSmsDefaultTexts(false)
+            return false
+        RemoveMigratedStorageFile(DefaultSmsDefaultTextFile)
+        try DebugLog("i", "SMS-standaardteksten", "Hersteld uit de reservekopie op OneDrive.")
+        return true
+    }
+
+    if FileExist(DefaultSmsDefaultTextFile) {
+        if !LoadSmsDefaultTextsFromJson(DefaultSmsDefaultTextFile, false)
+            return false
+        if !SaveSmsDefaultTexts(false)
+            return false
+        RemoveMigratedStorageFile(DefaultSmsDefaultTextFile)
+        try DebugLog("i", "SMS-standaardteksten", "Eenmalig van bestand naar het register gemigreerd.")
+        return true
+    }
+
+    ; Eerste start: een lege lijst direct in het register zetten.
+    return SaveSmsDefaultTexts(false)
 }
 
 LoadSmsDefaultTextsFromJson(path, showMessage := false) {
@@ -9082,6 +9961,27 @@ LoadSmsDefaultTextsFromJson(path, showMessage := false) {
 
     try {
         jsonText := FileRead(path, "UTF-8")
+    } catch as error {
+        ReportStorageError(
+            Format(
+                "Het JSON-bestand kon niet worden geladen.`n`n{1}`n`n{2}",
+                path,
+                error.Message
+            ),
+            showMessage
+        )
+        return false
+    }
+
+    return LoadSmsDefaultTextsFromJsonText(jsonText, path, showMessage)
+}
+
+; Parseert een SMS-standaardtekstdocument (uit het register of, bij de
+; migratie, uit een bestand); zie D-078.
+LoadSmsDefaultTextsFromJsonText(jsonText, sourceLabel, showMessage := false) {
+    global SmsDefaultTexts, SmsDefaultTextSchemaVersion
+
+    try {
         jsonText := LTrim(jsonText, Chr(0xFEFF))
         document := Jxon_Load(&jsonText)
 
@@ -9122,7 +10022,7 @@ LoadSmsDefaultTextsFromJson(path, showMessage := false) {
                     "SMS-standaardteksten geladen: {1}`nOvergeslagen: {2}`n`n{3}",
                     loaded.Count,
                     skipped,
-                    path
+                    sourceLabel
                 ),
                 "DocBot - SMS-standaardteksten laden",
                 "Iconi"
@@ -9133,8 +10033,8 @@ LoadSmsDefaultTextsFromJson(path, showMessage := false) {
     } catch as error {
         ReportStorageError(
             Format(
-                "Het JSON-bestand kon niet worden geladen.`n`n{1}`n`n{2}",
-                path,
+                "De SMS-standaardteksten konden niet worden geladen uit {1}.`n`n{2}",
+                sourceLabel,
                 error.Message
             ),
             showMessage
@@ -9143,63 +10043,19 @@ LoadSmsDefaultTextsFromJson(path, showMessage := false) {
     }
 }
 
-SaveSmsDefaultTextsToJson(path, showMessage := false) {
-    path := Trim(path)
-    if path = "" {
-        ReportStorageError("Er is geen JSON-bestand ingesteld.", showMessage)
-        return false
-    }
-
-    tempPath := path ".tmp"
-    backupPath := path ".bak"
-
+SaveSmsDefaultTexts(showError := true) {
     try {
-        SplitPath(path, , &directory)
-        if directory != "" && !DirExist(directory)
-            DirCreate(directory)
-
-        document := BuildSmsDefaultTextDocument()
-        jsonText := Jxon_Dump(document, 2)
-
-        if FileExist(tempPath)
-            FileDelete(tempPath)
-
-        FileAppend(jsonText, tempPath, "UTF-8-RAW")
-
-        ; Controleer het tijdelijke bestand vóór het bestaande bestand wordt
-        ; vervangen. Zo blijft de vorige versie intact bij corrupte uitvoer.
-        verifyText := FileRead(tempPath, "UTF-8")
-        verifyDocument := Jxon_Load(&verifyText)
-        if !(verifyDocument is Map) || !verifyDocument.Has("items")
-            throw Error("Controle van het tijdelijke JSON-bestand is mislukt.")
-
-        if FileExist(path)
-            FileCopy(path, backupPath, true)
-
-        FileMove(tempPath, path, true)
-
-        if showMessage {
-            MsgBox(
-                "SMS-standaardteksten opgeslagen.`n`n" path
-                (FileExist(backupPath) ? "`n`nBack-up: " backupPath : ""),
-                "DocBot - SMS-standaardteksten opslaan",
-                "Iconi"
-            )
-        }
-
+        WriteRegistryDocument("SmsDefaultTexts", BuildSmsDefaultTextDocument(), "items")
+        ScheduleTelephonyBackup()
         return true
     } catch as error {
-        if FileExist(tempPath)
-            try FileDelete(tempPath)
-
-        ReportStorageError(
-            Format(
-                "De SMS-standaardteksten konden niet worden opgeslagen.`n`n{1}`n`n{2}",
-                path,
-                error.Message
-            ),
-            showMessage
-        )
+        try DebugLog("✕", "Opslagfout", "SMS-standaardteksten niet in het register opgeslagen: " error.Message)
+        if showError
+            ShowNotification(
+                "De SMS-standaardteksten konden niet worden opgeslagen.`n" error.Message,
+                5000,
+                "error"
+            )
         return false
     }
 }
@@ -9459,6 +10315,310 @@ GetUserDataProfile(appVersion, isCompiled) {
     return isCompiled ? "test" : "dev"
 }
 
+; ---------------------------------------------------------------------------
+; Belactie in het register (D-075)
+; ---------------------------------------------------------------------------
+; CallAction en SmsCallActionTitle staan als REG_SZ onder UserRegistryKey
+; (HKCU\Software\DocBot, -test of -dev), naast de sessiecookie. Het register
+; is de enige bron; settings.ini wordt alleen nog eenmalig gelezen voor de
+; migratie (LoadAppSettings()/MigrateCallActionSettingsToRegistry()).
+
+GetUserRegistryKey(appDataFolderName, profile) {
+    return "HKCU\Software\" appDataFolderName (profile = "main" ? "" : "-" profile)
+}
+
+; Geeft een Map met de ruwe registerwaarden terug, of "" als er (nog) geen
+; CallAction in de sleutel staat of het register niet leesbaar is.
+ReadCallActionSettingsFromRegistry(key := "") {
+    global UserRegistryKey
+
+    if key = ""
+        key := UserRegistryKey
+
+    try
+        callAction := Trim(RegRead(key, "CallAction", "") "")
+    catch
+        return ""
+
+    if callAction = ""
+        return ""
+
+    smsTitle := ""
+    try smsTitle := RegRead(key, "SmsCallActionTitle", "")
+
+    return Map("CallAction", callAction, "SmsCallActionTitle", smsTitle)
+}
+
+ApplyCallActionSettings(callAction, smsTitle) {
+    global State
+
+    State["SmsCallActionTitle"] := ResolveSmsCallActionTitle(smsTitle)
+    State["CallAction"] := NormalizeCallAction(
+        ParseCallActionSetting(callAction, State["CallAction"])
+    )
+}
+
+LoadCallActionSettingsFromRegistry() {
+    values := ReadCallActionSettingsFromRegistry()
+    if !IsObject(values)
+        return false
+
+    ApplyCallActionSettings(values["CallAction"], values["SmsCallActionTitle"])
+    return true
+}
+
+SaveCallActionSettings(showError := true) {
+    global State, UserRegistryKey, CallActionSettingsKnown
+
+    try {
+        RegWrite(String(State["CallAction"]), "REG_SZ", UserRegistryKey, "CallAction")
+        RegWrite(State["SmsCallActionTitle"], "REG_SZ", UserRegistryKey, "SmsCallActionTitle")
+    } catch as error {
+        try DebugLog("✕", "Belactie opslaan", "Register niet beschrijfbaar: " error.Message)
+        if showError
+            ShowNotification(
+                "De belactie kon niet worden opgeslagen.`n" error.Message,
+                5000,
+                "error"
+            )
+        return false
+    }
+
+    MarkCallActionSettingsKnown()
+    ScheduleTelephonyBackup()
+    return true
+}
+
+; Zet CallActionSettingsKnown. Wordt de Belactie hiermee tijdens degraded
+; mode voor het eerst bekend (bijv. de eenmalige migratie lukte, maar een
+; andere lader nog niet) en bestaat het hoofdvenster al, dan direct de
+; Belactie-kaart, sidebar en tray bijwerken in plaats van te wachten tot
+; alle opslag geladen is.
+MarkCallActionSettingsKnown() {
+    global CallActionSettingsKnown, MainGui, CallActionSelector, State
+
+    wasKnown := CallActionSettingsKnown
+    CallActionSettingsKnown := true
+    if !wasKnown
+        SetTimer(WriteTelephonyBackupIfDirty, -2000)
+    if wasKnown || !IsObject(MainGui)
+        return
+
+    if IsObject(CallActionSelector)
+        CallActionSelector.Value := State["CallAction"]
+    RefreshSidebarStatuses()
+    BuildTrayMenu()
+}
+
+; Eenmalige migratie: alleen aangeroepen door LoadAppSettings() wanneer het
+; register nog geen CallAction had en State zojuist uit settings.ini is
+; gevuld. Pas na een geslaagde schrijf- én leescontrole in het register
+; verdwijnen de oude sleutels uit settings.ini, zodat er nooit een moment
+; is waarop de waarde nergens staat. Mislukt het, dan blijft settings.ini
+; ongewijzigd en wordt het bij de volgende start opnieuw geprobeerd.
+MigrateCallActionSettingsToRegistry() {
+    global ConfigFile, State
+
+    if !SaveCallActionSettings(false)
+        return false
+
+    stored := ReadCallActionSettingsFromRegistry()
+    if !IsObject(stored) || stored["CallAction"] != String(State["CallAction"])
+        return false
+
+    RemoveLegacyCallActionIniKeys()
+
+    try DebugLog("i", "Belactie", "Eenmalig van settings.ini naar het register gemigreerd.")
+    return true
+}
+
+; Verwijdert de oude Belactie-sleutels uit [Features] in settings.ini, maar
+; alleen de sleutels die er echt nog staan, zodat settings.ini niet bij
+; iedere start opnieuw wordt beschreven.
+RemoveLegacyCallActionIniKeys() {
+    global ConfigFile
+
+    static missing := "<<DocBot-geen-waarde>>"
+    for _, iniKey in ["CallAction", "SmsCallActionTitle", "AutoCall", "DirectCall"] {
+        try {
+            if IniRead(ConfigFile, "Features", iniKey, missing) != missing
+                IniDelete(ConfigFile, "Features", iniKey)
+        }
+    }
+}
+
+; Een net vanuit een ander profiel gekopieerde profielmap (zie
+; InitializeUserStorage()) neemt ook de telefonie-instellingen uit het
+; register van dat profiel over (Belactie, snelkiesnummers,
+; SMS-standaardteksten), zoals bij de bestanden. Per waarde: overschrijft
+; nooit een waarde die dit profiel al in het register heeft. Heeft het
+; bronprofiel een waarde nog niet in het register (bijv. een oudere
+; stabiele versie), dan migreren de laders die gewoon uit de gekopieerde
+; bestanden (D-075/D-078).
+SeedTelephonyRegistrySettings(seedProfile) {
+    global AppDataFolderName, UserRegistryKey
+
+    sourceKey := GetUserRegistryKey(AppDataFolderName, seedProfile)
+    for _, valueName in TelephonyRegistryValueNames() {
+        try {
+            if RegRead(UserRegistryKey, valueName, "") != ""
+                continue
+            value := RegRead(sourceKey, valueName, "")
+            if value != ""
+                RegWrite(value, "REG_SZ", UserRegistryKey, valueName)
+        }
+    }
+}
+
+; Alle telefonie-instellingen in het register (D-075/D-078).
+TelephonyRegistryValueNames() {
+    return ["CallAction", "SmsCallActionTitle", "SpeedDial", "SmsDefaultTexts"]
+}
+
+; Leest een als JSON-tekst opgeslagen document uit het register; "" als de
+; waarde ontbreekt of niet leesbaar is.
+ReadRegistryDocumentText(valueName, key := "") {
+    global UserRegistryKey
+
+    if key = ""
+        key := UserRegistryKey
+    try
+        return RegRead(key, valueName, "")
+    catch
+        return ""
+}
+
+; Schrijft document als JSON-tekst naar het register en leest het meteen
+; terug ter controle. Gooit een fout als schrijven of controleren mislukt.
+WriteRegistryDocument(valueName, document, requiredField) {
+    global UserRegistryKey
+
+    jsonText := Jxon_Dump(document)
+    RegWrite(jsonText, "REG_SZ", UserRegistryKey, valueName)
+
+    verifyText := RegRead(UserRegistryKey, valueName, "")
+    verifyDocument := Jxon_Load(&verifyText)
+    if !(verifyDocument is Map) || !verifyDocument.Has(requiredField)
+        throw Error("Controle van de registerwaarde " valueName " is mislukt.")
+}
+
+; Verwijdert een naar het register gemigreerd opslagbestand, met de
+; .bak/.tmp-bestanden van de vroegere atomaire schrijfroutine. Mislukt
+; dat, dan blijft het bestand staan; het wordt niet meer gelezen omdat het
+; register voortaan voorgaat.
+RemoveMigratedStorageFile(path) {
+    for _, candidate in [path, path ".bak", path ".tmp"] {
+        if FileExist(candidate)
+            try FileDelete(candidate)
+    }
+}
+
+; ---------------------------------------------------------------------------
+; Reservekopie van de telefonie-instellingen op OneDrive (D-079)
+; ---------------------------------------------------------------------------
+; Het register blijft de enige bron waaruit DocBot leest. Na elke wijziging
+; schrijft DocBot daarnaast telefonie-backup.json in de gebruikersmap, zodat
+; een reset van de Ivanti-personalisatie (die het register wist) hersteld
+; kan worden. De laders herstellen uit deze kopie zodra hun registerwaarde
+; ontbreekt.
+
+ScheduleTelephonyBackup(delayMs := 2000) {
+    global TelephonyBackupDirty
+
+    TelephonyBackupDirty := true
+    SetTimer(WriteTelephonyBackupIfDirty, -delayMs)
+}
+
+; Schrijft de reservekopie alleen als alle vier de waarden echt geladen zijn
+; (IsTelephonyStorageReady()) en de gebruikersmap bereikbaar is. Zo kan een
+; lege of standaardtoestand, bijv. vlak na een reset tijdens een
+; OneDrive-storing, nooit een goede reservekopie overschrijven. Is dat nog
+; niet zo, dan blijft TelephonyBackupDirty staan en probeert een latere
+; lader-tick (StorageRetry_Tick()) of MarkCallActionSettingsKnown() het
+; opnieuw.
+WriteTelephonyBackupIfDirty(*) {
+    global TelephonyBackupDirty, TelephonyBackupFile, TelephonyBackupSchemaVersion, State
+
+    if !TelephonyBackupDirty
+        return
+    if !IsTelephonyStorageReady() || !IsStorageLoaderReady("Gebruikersmap")
+        return
+
+    document := Map(
+        "schemaVersion", TelephonyBackupSchemaVersion,
+        "CallAction", String(State["CallAction"]),
+        "SmsCallActionTitle", State["SmsCallActionTitle"],
+        "SpeedDial", BuildSpeedDialDocument(),
+        "SmsDefaultTexts", BuildSmsDefaultTextDocument()
+    )
+    jsonText := Jxon_Dump(document, 2)
+
+    tempPath := TelephonyBackupFile ".tmp"
+    backupPath := TelephonyBackupFile ".bak"
+    try {
+        ; Ongewijzigd: niet opnieuw schrijven, zodat OneDrive niet bij elke
+        ; start een nieuwe versie hoeft te synchroniseren.
+        if FileExist(TelephonyBackupFile)
+            && LTrim(FileRead(TelephonyBackupFile, "UTF-8"), Chr(0xFEFF)) == jsonText {
+            TelephonyBackupDirty := false
+            return
+        }
+
+        if FileExist(tempPath)
+            FileDelete(tempPath)
+        FileAppend(jsonText, tempPath, "UTF-8-RAW")
+
+        verifyText := FileRead(tempPath, "UTF-8")
+        verifyDocument := Jxon_Load(&verifyText)
+        if !(verifyDocument is Map) || !verifyDocument.Has("SpeedDial")
+            throw Error("Controle van het tijdelijke bestand is mislukt.")
+
+        if FileExist(TelephonyBackupFile)
+            FileCopy(TelephonyBackupFile, backupPath, true)
+        FileMove(tempPath, TelephonyBackupFile, true)
+
+        TelephonyBackupDirty := false
+        try DebugLog("✓", "Reservekopie telefonie", "Bijgewerkt op OneDrive.")
+    } catch as error {
+        if FileExist(tempPath)
+            try FileDelete(tempPath)
+        ; Bellen hindert dit niet: alleen loggen en later opnieuw proberen.
+        try DebugLog("✕", "Reservekopie telefonie", "Niet geschreven, nieuwe poging over een minuut: " error.Message)
+        SetTimer(WriteTelephonyBackupIfDirty, -60000)
+    }
+}
+
+; Leest de reservekopie. Geeft een Map terug, "none" als er geen (bruikbare)
+; reservekopie is, of "unreadable" als het bestand bestaat maar nu niet
+; gelezen kan worden (bijv. OneDrive nog niet klaar): de aanroeper probeert
+; het dan later opnieuw in plaats van door te gaan met standaardwaarden.
+ReadTelephonyBackup() {
+    global TelephonyBackupFile, TelephonyBackupSchemaVersion
+
+    if !FileExist(TelephonyBackupFile)
+        return "none"
+
+    try {
+        jsonText := FileRead(TelephonyBackupFile, "UTF-8")
+    } catch {
+        return "unreadable"
+    }
+
+    try {
+        jsonText := LTrim(jsonText, Chr(0xFEFF))
+        document := Jxon_Load(&jsonText)
+        if !(document is Map)
+            throw Error("De JSON-hoofdstructuur moet een object zijn.")
+        RejectNewerSchemaVersion(ReadSchemaVersion(document), TelephonyBackupSchemaVersion, "De reservekopie")
+        return document
+    } catch as error {
+        ; Een beschadigde reservekopie mag het opstarten niet blijvend
+        ; blokkeren: negeren en verder met de gewone migratie of eerste start.
+        try DebugLog("✕", "Reservekopie telefonie", "Onbruikbaar, genegeerd: " error.Message)
+        return "none"
+    }
+}
+
 GetUserDataSeedDirectory() {
     global UserDataProfile, ProductionUserDataDir, TestUserDataDir
 
@@ -9568,7 +10728,7 @@ UserStorageProbe_TryBootstrap() {
 
 ; De probe-map is aantoonbaar schrijfbaar. Nu pas de echte beslissing nemen.
 UserStorageProbe_ResolveAfterCreate(probeDir) {
-    global UserDataDir, UserDataDirIsPreexisting
+    global UserDataDir, UserDataDirIsPreexisting, ProductionUserDataDir
 
     ; Zelfde soort race als bij het telemetrie-installatie-ID
     ; (Telemetry_TryEnsureInstallationId): een tweede DocBot-instantie
@@ -9617,8 +10777,12 @@ UserStorageProbe_ResolveAfterCreate(probeDir) {
 
     UserDataDirIsPreexisting := false
 
-    if copiedFromDir != ""
+    if copiedFromDir != "" {
         RebaseCopiedHotstringPath(copiedFromDir)
+        SeedTelephonyRegistrySettings(
+            copiedFromDir = ProductionUserDataDir ? "main" : "test"
+        )
+    }
 
     MigrateLegacyUserData()
     return true
@@ -9694,7 +10858,7 @@ IniReadOrThrow(path, section, key, default) {
 }
 
 LoadAppSettings() {
-    global State, ConfigFile, UserDataDirIsPreexisting
+    global State, ConfigFile, UserDataDirIsPreexisting, CallActionSettingsKnown
 
     if !FileExist(ConfigFile) {
         ; Op een net gebootstrapte, nieuwe profielmap is een ontbrekend
@@ -9724,34 +10888,69 @@ LoadAppSettings() {
             "File",
             State["HotstringFile"]
         )
-        storedCallAction := Trim(
-            IniReadOrThrow(ConfigFile, "Features", "CallAction", "")
-        )
-        if storedCallAction != "" {
-            State["CallAction"] := ParseCallActionSetting(
-                storedCallAction,
-                State["CallAction"]
+        ; De Belactie komt uit het register (D-075). Alleen als daar nog
+        ; niets staat, wordt de waarde eenmalig uit settings.ini (inclusief
+        ; de oude AutoCall/DirectCall-sleutels) overgenomen en na deze try
+        ; naar het register gemigreerd.
+        migrateCallAction := false
+        restoreCallAction := false
+        registryCallAction := ReadCallActionSettingsFromRegistry()
+        if IsObject(registryCallAction) {
+            ApplyCallActionSettings(
+                registryCallAction["CallAction"],
+                registryCallAction["SmsCallActionTitle"]
             )
+            MarkCallActionSettingsKnown()
+            ; Heeft de gebruiker tijdens degraded mode zelf een Belactie
+            ; gekozen vóórdat de migratie kon draaien (D-076), dan staan de
+            ; oude sleutels nog in settings.ini. Het register gaat voor;
+            ; ruim de verouderde kopie op zodat er één bron blijft.
+            RemoveLegacyCallActionIniKeys()
         } else {
-            legacyAutoCall := ParseBooleanSetting(
-                IniReadOrThrow(ConfigFile, "Features", "AutoCall", 1)
-            )
-            legacyDirectCall := ParseBooleanSetting(
-                IniReadOrThrow(ConfigFile, "Features", "DirectCall", 0)
-            )
-            State["CallAction"] := !legacyAutoCall
-                ? 0
-                : (legacyDirectCall ? 2 : 1)
+            ; Leeg register: eerst herstellen uit de reservekopie op
+            ; OneDrive (na een reset van de Ivanti-personalisatie, D-079),
+            ; anders de eenmalige migratie uit settings.ini (D-075).
+            backup := ReadTelephonyBackup()
+            if !IsObject(backup) && backup = "unreadable"
+                throw Error("De reservekopie van de telefonie-instellingen is nog niet leesbaar.")
+            if IsObject(backup) && backup.Has("CallAction") {
+                ApplyCallActionSettings(
+                    backup["CallAction"],
+                    backup.Has("SmsCallActionTitle") ? backup["SmsCallActionTitle"] : ""
+                )
+                restoreCallAction := true
+            } else {
+                storedCallAction := Trim(
+                    IniReadOrThrow(ConfigFile, "Features", "CallAction", "")
+                )
+                if storedCallAction != "" {
+                    State["CallAction"] := ParseCallActionSetting(
+                        storedCallAction,
+                        State["CallAction"]
+                    )
+                } else {
+                    legacyAutoCall := ParseBooleanSetting(
+                        IniReadOrThrow(ConfigFile, "Features", "AutoCall", 1)
+                    )
+                    legacyDirectCall := ParseBooleanSetting(
+                        IniReadOrThrow(ConfigFile, "Features", "DirectCall", 0)
+                    )
+                    State["CallAction"] := !legacyAutoCall
+                        ? 0
+                        : (legacyDirectCall ? 2 : 1)
+                }
+                State["SmsCallActionTitle"] := ResolveSmsCallActionTitle(
+                    IniReadOrThrow(
+                        ConfigFile,
+                        "Features",
+                        "SmsCallActionTitle",
+                        State["SmsCallActionTitle"]
+                    )
+                )
+                State["CallAction"] := NormalizeCallAction(State["CallAction"])
+                migrateCallAction := true
+            }
         }
-        State["SmsCallActionTitle"] := ResolveSmsCallActionTitle(
-            IniReadOrThrow(
-                ConfigFile,
-                "Features",
-                "SmsCallActionTitle",
-                State["SmsCallActionTitle"]
-            )
-        )
-        State["CallAction"] := NormalizeCallAction(State["CallAction"])
         State["TextReplacement"] := ParseBooleanSetting(
             IniReadOrThrow(
                 ConfigFile,
@@ -9760,6 +10959,12 @@ LoadAppSettings() {
                 State["TextReplacement"]
             )
         )
+        if migrateCallAction
+            MigrateCallActionSettingsToRegistry()
+        if restoreCallAction && SaveCallActionSettings(false) {
+            RemoveLegacyCallActionIniKeys()
+            try DebugLog("i", "Belactie", "Hersteld uit de reservekopie op OneDrive.")
+        }
         return true
     } catch as error {
         ReportStorageError(
@@ -9777,17 +10982,14 @@ SaveAppSettings() {
     try {
         IniWrite(State["AutoSave"] ? 1 : 0, ConfigFile, "Hotstrings", "AutoSave")
         IniWrite(State["HotstringFile"], ConfigFile, "Hotstrings", "File")
-        IniWrite(State["CallAction"], ConfigFile, "Features", "CallAction")
-        IniWrite(State["SmsCallActionTitle"], ConfigFile, "Features", "SmsCallActionTitle")
-        try IniDelete(ConfigFile, "Features", "AutoCall")
-        try IniDelete(ConfigFile, "Features", "DirectCall")
+        ; CallAction/SmsCallActionTitle staan in het register (D-075) en
+        ; worden hieronder via SaveCallActionSettings() bewaard.
         IniWrite(
             State["TextReplacement"] ? 1 : 0,
             ConfigFile,
             "Features",
             "TextReplacement"
         )
-        return true
     } catch as error {
         ShowNotification(
             "De instellingen konden niet worden opgeslagen.`n" error.Message,
@@ -9796,6 +10998,8 @@ SaveAppSettings() {
         )
         return false
     }
+
+    return SaveCallActionSettings()
 }
 
 ParseBooleanSetting(value) {
@@ -9812,15 +11016,21 @@ ParseCallActionSetting(value, fallback := 1) {
 }
 
 SaveSettings(autoSaveCheck, filePathEdit, smsActionDropDown, smsDefaultTextEdit, pendingSmsDefaultTexts, smsDefaultTextUiState, *) {
-    global State, SmsCallActions, DefaultSmsDefaultTextFile
+    global State, SmsCallActions, StorageAllReady
 
-    State["AutoSave"] := autoSaveCheck.Value = 1
-    State["HotstringFile"] := Trim(filePathEdit.Value)
+    ; Tijdens degraded mode is alleen het SMS-blok zichtbaar (D-078): sla
+    ; dan uitsluitend de registerdelen op en laat het hotstringbestand en
+    ; settings.ini, die nog niet geladen zijn, ongemoeid.
+    settingsFileReady := StorageAllReady
+    if settingsFileReady {
+        State["AutoSave"] := autoSaveCheck.Value = 1
+        State["HotstringFile"] := Trim(filePathEdit.Value)
+    }
     State["SmsCallActionTitle"] := HasConfiguredSmsCallActions()
         ? ResolveSmsCallActionTitle(smsActionDropDown.Text)
         : ""
 
-    if State["HotstringFile"] = "" {
+    if settingsFileReady && State["HotstringFile"] = "" {
         MsgBox("Kies eerst een JSON-bestand.", "DocBot", "Icon!")
         return
     }
@@ -9840,9 +11050,14 @@ SaveSettings(autoSaveCheck, filePathEdit, smsActionDropDown, smsDefaultTextEdit,
             SetSmsDefaultText(action["Title"], pendingSmsDefaultTexts[key])
     }
 
-    settingsSaved := SaveAppSettings()
-    dataSaved := !State["AutoSave"] || AutoSaveHotstrings()
-    smsTextSaved := SaveSmsDefaultTextsToJson(DefaultSmsDefaultTextFile, false)
+    if settingsFileReady {
+        settingsSaved := SaveAppSettings()
+        dataSaved := !State["AutoSave"] || AutoSaveHotstrings()
+    } else {
+        settingsSaved := SaveCallActionSettings()
+        dataSaved := true
+    }
+    smsTextSaved := SaveSmsDefaultTexts()
 
     BuildTrayMenu()
 
@@ -9857,7 +11072,7 @@ SaveSettings(autoSaveCheck, filePathEdit, smsActionDropDown, smsDefaultTextEdit,
 }
 
 HandleAppExit(*) {
-    global IPTPollRequest, UiBitmaps
+    global IPTPollRequest, UiBitmaps, StorageAllReady
 
     Telemetry_Shutdown()
     SetTimer ClipBoardPoller, 0
@@ -9872,8 +11087,19 @@ HandleAppExit(*) {
     }
 
     UnregisterRuntimeHotstrings()
-    SaveAppSettings()
-    AutoSaveHotstrings()
+    ; Alleen opslaan als alle opslag echt geladen is. Tijdens degraded mode
+    ; staan in State/Hotstrings nog (deels) code-standaardwaarden; die bij
+    ; afsluiten wegschrijven zou de echte settings.ini en hotstrings.json
+    ; overschrijven zodra OneDrive weer schrijfbaar is, en een
+    ; standaard-Belactie in het register zetten die de eenmalige migratie
+    ; uit settings.ini blokkeert (D-075). Wijzigingen tijdens degraded
+    ; mode zijn er niet: alle schrijvende besturingselementen zijn dan
+    ; verborgen of uitgeschakeld (D-064), en de Belactie wordt direct bij
+    ; een wijziging in het register bewaard.
+    if StorageAllReady {
+        SaveAppSettings()
+        AutoSaveHotstrings()
+    }
 
     DebugLog("i", "DocBot afgesloten", "Normale afsluiting.")
     ShutdownProblemReportLogging()
@@ -9934,12 +11160,14 @@ BuildTrayMenu() {
         A_TrayMenu.Check("Tekstvervanging")
 
     if !StorageAllReady {
-        ; Beide items schrijven rechtstreeks naar State/settings.ini
-        ; (SetTrayCallAction()/ToggleTraySetting()), buiten het hoofdvenster
-        ; om. Zolang niet alle opslag geladen is, zou een wijziging hier de
-        ; dan pas net echt geladen waarde meteen weer overschrijven met een
-        ; keuze gebaseerd op een nog niet bevestigde standaardwaarde.
-        A_TrayMenu.Disable("Belactie")
+        ; ToggleTraySetting() schrijft rechtstreeks naar State/settings.ini,
+        ; buiten het hoofdvenster om. Zolang niet alle opslag geladen is,
+        ; zou een wijziging hier de dan pas net echt geladen waarde meteen
+        ; weer overschrijven met een keuze gebaseerd op een nog niet
+        ; bevestigde standaardwaarde. De Belactie staat in het register
+        ; (D-075) en blijft daarom altijd bruikbaar (D-076): een keuze hier
+        ; gaat direct naar het register en gaat daarna vóór op de waarde
+        ; die nog in settings.ini zou staan.
         A_TrayMenu.Disable("Tekstvervanging")
     }
 
@@ -9948,14 +11176,15 @@ BuildTrayMenu() {
     ; geregistreerd-nummer-label bovenaan). Streep + blok worden samen
     ; overgeslagen zonder entries.
     ;
-    ; Zolang StorageAllReady nog false is, staat SpeedDialEntries nog op de
-    ; code-standaardwaarden (DefaultSpeedDialEntries()) in plaats van de
-    ; echte speeddial.json — en CallSpeedDialEntry() belt meteen echt via
-    ; IPT_callNumber(). Dit blok blijft daarom net als "Belactie"/
-    ; "Tekstvervanging" hierboven volledig weg tijdens degraded mode, in
-    ; plaats van (mogelijk verouderde) nummers klikbaar te tonen — zie
-    ; docs/DECISIONS.md D-064.
-    if StorageAllReady {
+    ; Zolang de lader "Snelkiesnummers" nog niet geslaagd is, staat
+    ; SpeedDialEntries nog op de code-standaardwaarden
+    ; (DefaultSpeedDialEntries()) — en CallSpeedDialEntry() belt meteen echt
+    ; via IPT_callNumber(). Dit blok blijft daarom tot dat moment volledig
+    ; weg, in plaats van (mogelijk verouderde) nummers klikbaar te tonen —
+    ; zie docs/DECISIONS.md D-064. Sinds D-078 komen de snelkiesnummers uit
+    ; het register en zijn ze ook tijdens een OneDrive-storing meestal al
+    ; geladen.
+    if IsStorageLoaderReady("Snelkiesnummers") {
         activeSpeedDials := []
         for _, entry in SpeedDialEntries {
             if entry["actief"]
@@ -10006,7 +11235,10 @@ SetTrayCallAction(value, *) {
     if IsObject(CallActionSelector)
         CallActionSelector.Value := value
 
-    SaveAppSettings()
+    ; Alleen de Belactie in het register; niet SaveAppSettings(), dat ook
+    ; settings.ini-waarden wegschrijft die tijdens degraded mode nog niet
+    ; geladen zijn.
+    SaveCallActionSettings()
     RefreshSidebarStatuses()
     BuildTrayMenu()
 }

@@ -70,13 +70,32 @@ Afhankelijk van het releasekanaal staan deze bestanden onder
 | `settings.ini` | Instellingen, installatie-ID en gebruikstellers | Installatie-ID en gebruiksstatus van een medewerker/installatie |
 | `hotstrings.json` | Persoonlijke afkortingen en vervangteksten | Mogelijke persoonsgegevens van de medewerker, zoals naam, telefoonnummer of e-mailadres; klinische tekst is generiek en niet patiëntgebonden |
 | `package-settings.json` | Pakketstatussen en conflictkeuzes | Normaal geen directe persoonsgegevens |
-| `speeddial.json` | Namen, nummers en actiefstatus | Persoons-, medewerker- of organisatienummers |
-| `sms-default-texts.json` | Door de medewerker ingestelde standaardtekst per SMS-pagina | Vrije tekst; kan persoonsgegevens van de medewerker bevatten (zoals naam of contactgegevens in een vaste afsluiting), niet bedoeld voor patiëntidentificerende inhoud (zie §3.3) |
+| `speeddial.json` (alleen tot de eenmalige overzetting naar het register, §2.2b) | Namen, nummers en actiefstatus | Persoons-, medewerker- of organisatienummers |
+| `telefonie-backup.json` | Reservekopie van de telefonie-instellingen uit het register (§2.2b): Belactie, gekozen SMS-pagina, snelkiesnummers en standaardteksten per SMS-pagina | Zelfde als bij snelkiesnummers en SMS-standaardteksten hieronder |
+| `sms-default-texts.json` (alleen tot de eenmalige overzetting naar het register, §2.2b) | Door de medewerker ingestelde standaardtekst per SMS-pagina | Vrije tekst; kan persoonsgegevens van de medewerker bevatten (zoals naam of contactgegevens in een vaste afsluiting), niet bedoeld voor patiëntidentificerende inhoud (zie §3.3) |
 
 Schrijfroutines gebruiken waar geïmplementeerd tijdelijke bestanden,
 validatie en `.bak`-back-ups. DocBot richt geen eigen versleuteling of
 expliciete bestands-ACL's in; toegang berust op Windows, het gebruikersprofiel,
 OneDrive en organisatorisch werkplekbeheer.
+
+### 2.2b Windows-register
+
+| Locatie | Inhoud | Reden voor deze locatie |
+| --- | --- | --- |
+| `HKCU\Software\DocBot` (of `DocBot-test`/`DocBot-dev`), waarde `SessionCookie` | De sessiecookie van de telefonieserver (§3.2) | Wordt, anders dan de bestanden in §2.2, synchroon met het Windows-profiel geladen — beschikbaar vóór OneDrive zelf start, dus zonder de "nog niet gehydrateerde cloud-placeholder"-vertraging die `%MyDocuments%` in deze omgeving kan hebben (zie `docs/DECISIONS.md` D-067) |
+| Dezelfde sleutel, waarden `CallAction` en `SmsCallActionTitle` | De gekozen Belactie (cijfer 0–3) en de titel van de gekozen sms-pagina; voorkeursinstellingen, geen persoonsgegevens | Zelfde reden: de eigen Belactie blijft zo ook bij een OneDrive-storing beschikbaar (zie `docs/DECISIONS.md` D-075). Stond voorheen in `settings.ini` en wordt daaruit eenmalig overgezet |
+| Dezelfde sleutel, waarde `SpeedDial` | Snelkiesnummers: namen, nummers en actiefstatus (als JSON-document) | Zelfde reden: snelkiesnummers blijven zo ook bij een OneDrive-storing beschikbaar (zie `docs/DECISIONS.md` D-078). Kan persoons-, medewerker- of organisatienummers bevatten (§3.5). Stond voorheen in `speeddial.json`; dat bestand wordt na de eenmalige overzetting verwijderd |
+| Dezelfde sleutel, waarde `SmsDefaultTexts` | Standaardtekst per SMS-pagina (als JSON-document) | Zelfde reden (D-078). Vrije tekst; kan persoonsgegevens van de medewerker bevatten, niet bedoeld voor patiëntidentificerende inhoud (§3.3). Stond voorheen in `sms-default-texts.json`; dat bestand wordt na de eenmalige overzetting verwijderd |
+
+Toegang berust, net als bij §2.2, uitsluitend op Windows en het
+gebruikersprofiel; DocBot voegt geen aanvullende registerbeveiliging toe.
+DocBot leest deze waarden alleen uit het register, maar houdt er een
+reservekopie van bij in `telefonie-backup.json` in de gebruikersmap op
+OneDrive (§2.2), zodat ze na een reset van de Ivanti-personalisatie
+automatisch terugkomen (`docs/DECISIONS.md` D-079).
+In deze omgeving reist `HKCU` via Ivanti met de gebruiker mee naar een
+andere werkplek, net als de bestanden in §2.2 via OneDrive.
 
 ### 2.3 LocalAppData en tijdelijke bestanden
 
@@ -101,6 +120,7 @@ Windows-klembord
   -> DocBot leest nieuwe klembordinhoud lokaal
   -> technische validatie/normalisatie
   -> geen geldig nummer: geen verdere telefoonactie
+  -> gekopieerd terwijl TeleQ het voorgrondvenster was: negeren
   -> geldig nummer: tijdelijk in State["IPT"]["ClipBoardNumber"]
        -> negeren / bevestigingsvenster / direct bellen / keuze bellen-SMS
 ```
@@ -111,6 +131,15 @@ enkele herpogingen (`docs/DECISIONS.md` D-066), om te bepalen of deze een
 ondersteund telefoonnummer is. Daardoor wordt technisch kortstondig ook
 klembordtekst gelezen die uiteindelijk geen telefoonnummer blijkt te zijn.
 DocBot slaat die niet-herkende inhoud niet bewust op of extern door.
+
+Om een nummer dat vanuit TeleQ wordt gekopieerd (om in HiX op te zoeken) te
+kunnen negeren, leest DocBot bij iedere klembordwijziging lokaal de
+procesnaam en venstertitel van het voorgrondvenster (`docs/DECISIONS.md`
+D-072). Die worden alleen vergeleken en niet opgeslagen, gelogd of
+verzonden; de standaardlog vermeldt alleen dát een nummer uit TeleQ werd
+genegeerd, zonder het nummer. Een TeleQ-nummer komt daardoor niet in
+`State["IPT"]["ClipBoardNumber"]` terecht en gaat naar geen enkele
+ontvanger.
 
 **Gegevens:** Nederlandse externe telefoonnummers, interne viercijferige
 nummers en kortstondig de onderzochte klembordinhoud.
@@ -183,6 +212,19 @@ moeten nog afzonderlijk worden bevestigd (zie `docs/TODO.md`). Tot die
 bevestiging blijft transportbeveiliging in productie een openstaand punt,
 ook al kan een niet-HTTPS-configuratie DocBot zelf niet meer laten starten.
 
+**Persistente sessiecookie:** de telefonieserver stuurt een sessiecookie
+(`JDMWEBCOOKIE`) mee die de koppeling tussen DocBot en een toestelnummer
+identificeert. DocBot bewaart deze cookiewaarde persistent in het
+Windows-register onder `HKCU\Software\DocBot` (of `DocBot-test`/`DocBot-dev`
+voor niet-stabiele releasekanalen), zodat een bestaande koppeling een
+herstart van DocBot of de Windows-sessie overleeft — bevestigd met een
+los diagnosescript (`tests/CookiePersistenceProbe.ahk`, zie
+`docs/DECISIONS.md` D-067) inclusief een volledige Windows-herstart. Er
+wordt geen ander gegeven dan deze technische cookiewaarde bewaard; geen
+telefoon- of toestelnummer, geen naam. De registerwaarde blijft bestaan
+tot de volgende sessiecookie deze overschrijft of het Windows-profiel
+wordt verwijderd — zie ook paragraaf 7.
+
 ### 3.3 SMS-assistentie via Edge
 
 **Doel:** een Nederlands mobiel nummer in een door de gebruiker gekozen
@@ -212,9 +254,10 @@ meer worden geopend of met een telefoonnummer worden gevuld.
 
 **Bewaring door DocBot:** het telefoonnummer zelf krijgt geen afzonderlijke
 persistente SMS-opslag (zie hierboven). De optionele standaardtekst voor het
-berichtveld is wél persistent: die staat, per SMS-pagina, in
-`sms-default-texts.json` in het gebruikersprofiel (§2.2), tot de medewerker
-die zelf wijzigt of verwijdert. Dat bestand is functioneel vergelijkbaar met
+berichtveld is wél persistent: die staat, per SMS-pagina, in het
+Windows-register (waarde `SmsDefaultTexts`, §2.2b; voorheen
+`sms-default-texts.json` in het gebruikersprofiel, §2.2), tot de medewerker
+die zelf wijzigt of verwijdert. Die opslag is functioneel vergelijkbaar met
 `hotstrings.json`: net als bij hotstrings (§3.4, D-045) is patiëntidentificerende
 of patiëntspecifieke inhoud niet beoogd als standaardtekst en controleert
 DocBot de inhoud van het vrije tekstveld niet automatisch; de medewerker
@@ -381,8 +424,10 @@ eventuele medewerkergegevens.
 **Doel:** persoonlijke of organisatorische snelkiesacties en functionele
 voorkeuren bewaren.
 
-Snelkiesnamen en nummers staan in `speeddial.json`. Instellingen,
-telemetrie-identificatie en gebruikstellers staan in `settings.ini`.
+Snelkiesnamen en nummers staan in het Windows-register (waarde `SpeedDial`,
+§2.2b; voorheen `speeddial.json`, zie `docs/DECISIONS.md` D-078).
+Instellingen, telemetrie-identificatie en gebruikstellers staan in
+`settings.ini`.
 
 **Toegestane inhoud:** snelkiesitems mogen namen of functionele omschrijvingen
 en telefoonnummers bevatten die passen binnen normaal telefoongebruik van de
@@ -393,8 +438,10 @@ controleert de aard of herkomst van een ingevoerd nummer niet. De gebruiker
 blijft verantwoordelijk voor gebruik binnen de organisatorische afspraken.
 
 **Ontvangers en autorisatie:** primair de medewerker die met het Windows-account
-werkt. In de huidige beheerde werkomgeving staan `speeddial.json` en
-`settings.ini` in de organisatorische OneDrive-omgeving. Toegang door
+werkt. In de huidige beheerde werkomgeving staat `settings.ini` in de
+organisatorische OneDrive-omgeving en reizen de snelkiesnummers in het
+register (`HKCU`) via Ivanti met het gebruikersprofiel mee; een reservekopie
+staat in `telefonie-backup.json` op OneDrive. Toegang door
 beheerders en andere bevoegde medewerkers wordt bepaald door het werkplek-,
 account- en OneDrive-beleid van de organisatie; DocBot kent zelf geen
 beheerderstoegang toe.
@@ -406,6 +453,15 @@ van de medewerker via het organisatorische accountbeheer geblokkeerd. DocBot
 verwijdert de bestanden op dat moment niet zelfstandig. Definitieve
 verwijdering van het actieve profiel en kopieën in back-ups volgt het beleid
 van de organisatie.
+
+Voor de telefonie-instellingen in het register (§2.2b) geldt aanvullend:
+de werkplek gebruikt een niet-persistent profiel en Ivanti bewaart alles wat
+DocBot in het register schrijft direct, ongeacht de buildvorm. Een reset van
+de Ivanti-personalisatie wist deze waarden (snelkiesnummers,
+sms-standaardteksten en Belactie); DocBot zet ze daarna terug uit de
+reservekopie `telefonie-backup.json` op OneDrive. Die reservekopie valt
+onder hetzelfde OneDrive-bewaar- en verwijderbeleid als de overige bestanden
+in §2.2 (zie `docs/DECISIONS.md` D-078/D-079).
 
 **OPENSTAAND:** leg de concrete organisatorische termijnen voor bewaring,
 back-ups en definitieve verwijdering vast en verwijs naar het toepasselijke
@@ -422,6 +478,11 @@ De standaardlog:
 - schermt lokale en netwerkpaden af;
 - schermt URL's en herkenbare telefoon-/interne nummers af;
 - neemt bepaalde gestructureerde inhoud en serverresponses niet op;
+- legt van telefonie-events alleen de eventnaam, de berichtlengte, de
+  lengtes van cijferreeksen en of een toestel- of koppelnummer werd herkend
+  vast, en bij een onleesbaar antwoord alleen technische kenmerken
+  (lengte, `Content-Type`, `Content-Encoding`, de XML-foutmelding); nooit
+  de berichttekst of de nummers zelf;
 - kapt individuele geschoonde teksten boven 2.000 tekens af;
 - roteert `debug.log` boven circa 2 MB naar `debug.log.oud`;
 - verwijdert regels ouder dan zeven dagen automatisch uit zowel `debug.log`
@@ -655,6 +716,7 @@ eventuele back-up- of securitydienstverleners.
 | Niet-herkende klembordinhoud | Alleen lokaal onderzocht; niet bewust persistent opgeslagen | OPENSTAAND — bevestig dat geen andere werkpleklogging bestaat |
 | Herkend klembordnummer | Tijdelijk in geheugen/status | OPENSTAAND — maximale procesduur vastleggen |
 | Telefonieservergegevens | Buiten repository | OPENSTAAND |
+| Persistente sessiecookie (telefonie) | In het Windows-register (`HKCU\Software\DocBot`, per releasekanaal), tot een nieuwe sessiecookie deze overschrijft; geen automatische verwijdering elders dan door een nieuwe waarde | OPENSTAAND — bevestig of/wanneer verwijdering bij profielbeheer nodig is |
 | SMS-webappgegevens | Buiten repository | OPENSTAAND |
 | Persoonlijke hotstrings | Tot wijziging/verwijdering/profielbeheer; `.bak` kan vorige versie bevatten | OPENSTAAND |
 | Snelkiesnummers en instellingen | Tot wijziging/verwijdering/profielbeheer | OPENSTAAND |

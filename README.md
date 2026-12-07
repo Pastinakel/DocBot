@@ -106,6 +106,12 @@ Functionaliteit — Hotstrings
 - Hotstrings worden opgeslagen als JSON. Standaardlocatie is
   `%MyDocuments%\DocBot\hotstrings.json`; instellingen (waaronder AutoSave en
   het gekozen hotstringbestand) staan in `%MyDocuments%\DocBot\settings.ini`.
+  De Belactie, de gekozen sms-pagina, de snelkiesnummers en de
+  sms-standaardteksten staan in het Windows-register onder
+  `HKCU\Software\DocBot` (reist via Ivanti mee), zodat telefonie ook bij
+  een OneDrive-storing volledig beschikbaar is. Een reservekopie staat in
+  `%MyDocuments%\DocBot\telefonie-backup.json` en wordt automatisch
+  teruggezet na een reset van het werkplekprofiel.
   Keuzes voor meegeleverde pakketten staan afzonderlijk in
   `%MyDocuments%\DocBot\package-settings.json`.
 - Gebruikersgegevens zijn per releasekanaal gescheiden: stabiele numerieke
@@ -259,6 +265,10 @@ Functionaliteit — Telefonie
     Enter bevestigt de blauwe keuze. Interne nummers worden in deze stand
     direct gebeld. Deze optie is alleen beschikbaar wanneer lokaal ten minste
     één SMS-actie is geconfigureerd.
+- Een nummer dat je kopieert terwijl TeleQ in Edge het actieve venster is,
+  negeert DocBot volledig, ongeacht de Belactie: zo'n nummer kopieer je om
+  de patiënt in HiX op te zoeken, niet om te bellen. Er verschijnt geen
+  belvenster en er wordt niet gebeld.
 - Komt er via het klembord een nieuw nummer binnen terwijl er nog een niet
   afgehandeld belvenster open staat (bevestiging, of de keuze
   bellen/sms), dan sluit DocBot dat oude venster automatisch — met een
@@ -286,7 +296,8 @@ Functionaliteit — Telefonie
   best-effort: lukt de tekstinvulling niet, dan blijft het al ingevulde
   telefoonnummer gewoon staan en meldt DocBot geen fout. Zonder
   `TextFieldId` blijft het standaardtekstveld uitgeschakeld voor die pagina.
-  De standaardtekst wordt per gebruiker bewaard in `sms-default-texts.json`.
+  De standaardtekst wordt per gebruiker bewaard in het Windows-register
+  (`HKCU\Software\DocBot`, reist via Ivanti mee).
 - Elke `SmsCallAction.Url` in `DocBot.local.ahk` moet met `https://`
   beginnen; `ValidateSmsCallActionItem()` weigert een `http://`-waarde al
   bij het opstarten.
@@ -384,6 +395,12 @@ nieuw ID aan. Dat nieuwe ID wordt pas gebruikt nadat schrijven en teruglezen
 zijn gelukt. Bij een tijdelijk niet-beschikbare OneDrive-map probeert DocBot
 dit in totaal vijf keer tijdens de eerste minuten en daarna ieder uur opnieuw;
 de overige functies van DocBot blijven intussen beschikbaar.
+
+Het installatie-ID staat ook voor de gebruiker zelf onderaan de Over-pagina
+en kan daar naar het klembord worden gekopieerd, zodat het bij een
+probleemmelding kan worden doorgegeven. Staat telemetrie uit, dan maakt
+DocBot geen installatie-ID aan en meldt de Over-pagina dat het niet
+beschikbaar is. Deze weergave verandert niets aan de verzonden gegevens.
 
 De drie cumulatieve gebruikstellers hieronder volgen dezelfde
 lees-en-bevestig-voordat-er-geschreven-wordt-aanpak: bij een tijdelijk
@@ -497,19 +514,66 @@ risicoanalyse.
 Changelog
 ---------
 
-### 2.4.2 — Huidige stabiele release
-- De poging in 2.4.1 om de spelfout in de standaard-hotstring "mvg" te
-  corrigeren, sloeg in de praktijk nergens op: de daadwerkelijk uitgerolde
-  tekst begon met "Met vriendelijk groet" gevolgd door een komma en een
-  regeleinde (bijvoorbeeld met een naam erna), terwijl 2.4.1 alleen de
-  volledige tekst zonder die toevoegingen herkende. De correctie matcht nu
-  op het begin van de tekst: alleen "vriendelijk" wordt "vriendelijke", al
-  het overige (komma, regeleinde, naam) blijft ongewijzigd. Is de aanhef
-  zelf al aangepast, dan blijft die aanpassing ongemoeid.
+### 2.5 — Huidige stabiele release
+- Als DocBot een gekopieerd nummer herkent, verschijnt het bel- of
+  keuzevenster nu los boven het programma waarin je werkt. Voorheen kwam
+  daarbij ook het hele DocBot-venster naar voren, en na het sluiten bleef
+  DocBot in beeld in plaats van het programma waar je mee bezig was.
+- Snelkiesnummers en sms-standaardteksten staan nu, net als de Belactie,
+  in het Windows-register in plaats van op OneDrive. Bij een
+  OneDrive-storing werken bellen, snelkiesnummers en sms met
+  standaardtekst daardoor gewoon; alleen tekstvervanging wacht tot de
+  instellingen geladen zijn. Je bestaande lijsten worden eenmalig
+  automatisch overgezet. Een reservekopie op OneDrive zet ze terug als je
+  werkplekprofiel wordt gereset.
+- Bij een OneDrive-storing kon je tijdens het laden van de instellingen
+  niet bellen vanaf het klembord: DocBot meldde alleen dat de instellingen
+  nog laadden. De Belactie staat nu in het Windows-register en werkt
+  daardoor ook tijdens zo'n storing, inclusief bellen of sms kiezen, en
+  blijft op Overzicht en in het tray-menu altijd aanpasbaar. Je instelling
+  wordt eenmalig automatisch overgezet; tot dat lukt geldt "Bellen na
+  bevestiging". De sidebar toont Telefonie dan als "Beperkt". Bij sms
+  meldt DocBot dat je standaardtekst pas na het laden weer wordt ingevuld.
+- Het installatie-ID waarmee support jouw DocBot-installatie in de
+  telemetrie terugvindt, staat nu onderaan de Over-pagina, met een knop om
+  het te kopiëren voor een probleemmelding. Staat telemetrie uit of is het
+  ID nog niet bevestigd opgeslagen, dan toont DocBot dat expliciet in
+  plaats van een lege waarde.
+- Een telefoonnummer dat je in TeleQ kopieert om de patiënt in HiX op te
+  zoeken, opende afhankelijk van de Belactie een belvenster of werd zelfs
+  direct gebeld. DocBot herkent nu dat het nummer uit TeleQ komt en negeert
+  het volledig, zodat er niet per ongeluk wordt gebeld.
+- De sidebar viel bij een mislukte logo-tekening terug op de oude
+  ondertitel "Telefonie voor de werkplek", terwijl de sidebar inmiddels de
+  slogan "een handje extra :)" toont. De terugvaltekst is bijgewerkt zodat
+  deze zeldzame foutsituatie dezelfde slogan laat zien als de normale
+  weergave.
+- Een onboardingtip op Overzicht kon blijven staan nadat de bijbehorende
+  functie al was gebruikt, bijvoorbeeld de hint over hotstrings terwijl de
+  teller "Lange hotstrings" al hoger dan 0 stond. Dit gebeurde wanneer de
+  functie werd gebruikt terwijl Overzicht al de actieve pagina was: de tip
+  werd dan pas herbeoordeeld bij een volgende paginawissel. De tip
+  verdwijnt nu direct zodra de bijbehorende gebruiksteller wordt bijgewerkt.
+- DocBot kon tijdens het koppelen, verversen, pollen of bellen soms
+  minutenlang vastlopen zonder foutmelding, doordat een aanvraag naar de
+  telefonieserver geen tijdslimiet had. Zulke aanvragen krijgen nu een
+  tijdslimiet: bij een trage of onbereikbare server toont DocBot een
+  foutmelding in plaats van vast te lopen.
+- Een telefoonkoppeling ging verloren zodra DocBot werd herstart, crashte
+  of de Windows-sessie opnieuw startte. DocBot bewaart de koppeling nu op
+  een manier die dit overleeft: bellen naar het weergegeven koppelnummer
+  is daarna niet meer nodig.
+- Na het herstellen van een telefoonkoppeling herkende de telefonieserver
+  deze soms merkbaar trager dan voorheen: pas na een handmatige verversing
+  kwam de bevestiging in beeld. DocBot stuurt nu dezelfde technische
+  verzoekgegevens mee die de server altijd al van een Windows-pc
+  verwachtte, waardoor een bestaande koppeling weer meteen wordt herkend.
 
-### 2.4.1 — Vorige stabiele release
-- Bevatte een eerste, niet-effectieve poging om de spelfout in de
-  standaard-hotstring "mvg" te corrigeren (zie 2.4.2 hierboven).
+### 2.4.2 — Vorige stabiele release
+- De tekst van de standaard-hotstring "mvg" bevatte een spelfout en wordt
+  nu automatisch gecorrigeerd. Heb je deze hotstring zelf aangepast, ook
+  als je de spelfout zelf al had verbeterd, dan blijft jouw versie
+  ongewijzigd. Versie 2.4.1 bevatte een eerste, onvolledige correctie.
 
 ### 2.4 — Vorige stabiele release
 - De sidebar toont niet langer de titel "DocBot" en de ondertitel

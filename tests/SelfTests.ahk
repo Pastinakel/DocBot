@@ -19,7 +19,9 @@
 ; de gebruikersprofielkeuze (GetUserDataProfile; docs/DECISIONS.md D-056),
 ; de telefoonnummernormalisatie (NormalizePhoneNumber en de interne/externe
 ; varianten, NormalizeSmsPhoneNumber) en de standaardlog-opschoonclassificatie
-; (ClassifyDebugLogChunk; docs/DECISIONS.md D-062).
+; (ClassifyDebugLogChunk; docs/DECISIONS.md D-062) en de herkenning van
+; genegeerde klembordbronnen zoals TeleQ (MatchIgnoredClipboardSource;
+; docs/DECISIONS.md D-072).
 ; Dit dekt bewust niet de bestands-I/O, GUI-vernieuwing of showMessage-paden
 ; van LoadHotstringsFromJson/LoadSpeedDialFromJson zelf, en ook niet de
 ; daadwerkelijke profiel-bootstrapkopie (InitializeUserStorage) — dat vereist
@@ -46,11 +48,13 @@ RunSelfTests() {
     RunSelfTestCase(results, "TestAddMissingDefaultSpeedDialsIdempotency", TestAddMissingDefaultSpeedDialsIdempotency)
     RunSelfTestCase(results, "TestCreateSpeedDialEntryDefaults", TestCreateSpeedDialEntryDefaults)
     RunSelfTestCase(results, "TestGetUserDataProfile", TestGetUserDataProfile)
+    RunSelfTestCase(results, "TestGetUserRegistryKey", TestGetUserRegistryKey)
     RunSelfTestCase(results, "TestNormalizePhoneNumberInternal", TestNormalizePhoneNumberInternal)
     RunSelfTestCase(results, "TestNormalizePhoneNumberExternal", TestNormalizePhoneNumberExternal)
     RunSelfTestCase(results, "TestNormalizePhoneNumber", TestNormalizePhoneNumber)
     RunSelfTestCase(results, "TestNormalizeSmsPhoneNumber", TestNormalizeSmsPhoneNumber)
     RunSelfTestCase(results, "TestClassifyDebugLogChunk", TestClassifyDebugLogChunk)
+    RunSelfTestCase(results, "TestMatchIgnoredClipboardSource", TestMatchIgnoredClipboardSource)
 
     logText := ""
     for _, line in results["lines"]
@@ -363,6 +367,15 @@ TestCreateSpeedDialEntryDefaults(results) {
 ; Stable heeft voorrang; binnen niet-stabiel bepaalt uitsluitend isCompiled,
 ; nooit het prereleaselabel zelf, of het testprofiel of het devprofiel wordt
 ; gebruikt (docs/DECISIONS.md D-056).
+; Registersleutel per profiel voor sessiecookie en Belactie (D-068/D-075):
+; main zonder achtervoegsel, test/dev met hetzelfde achtervoegsel als de
+; profielmap onder A_MyDocuments.
+TestGetUserRegistryKey(results) {
+    AssertEqual(results, "main -> zonder achtervoegsel", GetUserRegistryKey("DocBot", "main"), "HKCU\Software\DocBot")
+    AssertEqual(results, "test -> -test", GetUserRegistryKey("DocBot", "test"), "HKCU\Software\DocBot-test")
+    AssertEqual(results, "dev -> -dev", GetUserRegistryKey("DocBot", "dev"), "HKCU\Software\DocBot-dev")
+}
+
 TestGetUserDataProfile(results) {
     AssertEqual(results, "Stabiel, compiled -> main", GetUserDataProfile("2.3", true), "main")
     AssertEqual(results, "Stabiel, noncompiled -> main", GetUserDataProfile("2.3", false), "main")
@@ -507,4 +520,31 @@ TestClassifyDebugLogChunk(results) {
         ClassifyDebugLogChunk("een willekeurige, niet-geformatteerde regel`r`n", cutoff),
         "onherkend-verlopen"
     )
+}
+
+; Herkenning van een genegeerde klembordbron (TeleQ) op procesnaam en
+; venstertitel; docs/DECISIONS.md D-072. Gebruikt de echte
+; ClipboardIgnoredSources-lijst niet (die is in --selftest nog niet
+; geïnitialiseerd), maar een identieke lokale kopie.
+TestMatchIgnoredClipboardSource(results) {
+    sources := [Map("Name", "TeleQ", "Process", "msedge.exe", "TitlePattern", "i)^TeleQ(\s|$)")]
+
+    AssertEqual(results, "TeleQ als actieve tab naast andere tabs wordt herkend",
+        MatchIgnoredClipboardSource(sources, "msedge.exe", "TeleQ en nog 2 andere pagina's - Profiel 1 - Microsoft Edge"), "TeleQ")
+    AssertEqual(results, "TeleQ als enige tab wordt herkend",
+        MatchIgnoredClipboardSource(sources, "msedge.exe", "TeleQ - Profiel 1 - Microsoft Edge"), "TeleQ")
+    AssertEqual(results, "Kale titel TeleQ (app-venster) wordt herkend",
+        MatchIgnoredClipboardSource(sources, "msedge.exe", "TeleQ"), "TeleQ")
+    AssertEqual(results, "Procesnaam is niet hoofdlettergevoelig",
+        MatchIgnoredClipboardSource(sources, "MSEDGE.EXE", "TeleQ - Microsoft Edge"), "TeleQ")
+    AssertEqual(results, "Andere actieve Edge-tab wordt niet herkend",
+        MatchIgnoredClipboardSource(sources, "msedge.exe", "HiX en nog 2 andere pagina's - Profiel 1 - Microsoft Edge"), "")
+    AssertEqual(results, "TeleQ alleen elders in de titel wordt niet herkend",
+        MatchIgnoredClipboardSource(sources, "msedge.exe", "Handleiding TeleQ - Microsoft Edge"), "")
+    AssertEqual(results, "TeleQ als deel van een langer woord (TeleQueue) wordt niet herkend",
+        MatchIgnoredClipboardSource(sources, "msedge.exe", "TeleQueue - Microsoft Edge"), "")
+    AssertEqual(results, "TeleQ-titel in een ander proces wordt niet herkend",
+        MatchIgnoredClipboardSource(sources, "notepad.exe", "TeleQ - Kladblok"), "")
+    AssertEqual(results, "Onbekend voorgrondvenster wordt niet herkend",
+        MatchIgnoredClipboardSource(sources, "", ""), "")
 }
