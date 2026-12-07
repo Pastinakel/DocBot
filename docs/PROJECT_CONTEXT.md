@@ -55,10 +55,12 @@ progress.
   that changes `DocBot.ahk` raises `rc.N` by one. It also contains the
   `main`-only `packages/anest.json` spelling fix (PR #90), so the eventual
   merge into `main` does not drop it.
-- Before the stable 2.5 release: collapse the 2.4.1/2.4.2 changelog entries
-  (`docs/TODO.md` P3), rename the README `### 2.5` heading to
-  `Huidige stabiele release`, and test a compiled build on Windows
-  (`--selftest` plus a functional telephony/registry check).
+- The README changelog is finalized for 2.5 (2.4.1/2.4.2 collapsed into one
+  entry, `### 2.5 — Huidige stabiele release`). Before the stable 2.5
+  release: a final Windows test of the last RC build (`--selftest` plus a
+  functional telephony/registry check, with only one DocBot running), then
+  `AppVersion = 2.5`, a PR to `main`, the `v2.5` tag and bringing the
+  release fixes back into `develop`.
 - `main` is the production line and represents stable **DocBot 2.4.2**
   (2.4 plus the "mvg" hotfixes, tagged `v2.4`; 2.4.1/2.4.2 carry no tag).
   No further work is expected on `main` outside an explicitly requested
