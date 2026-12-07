@@ -33,7 +33,7 @@ logica zonder bestands-I/O, GUI of netwerk:
 - de pure logica van toetsreeksen: stappen omzetten
   (`ParseKeySequenceStep()`/`ParseKeySequenceSteps()`), sneltoetsen
   normaliseren en controleren, programmanamen, items normaliseren en de
-  bibliotheek `packages/toetsreeksen.json` inlezen, zie
+  drie standaardreeksen, zie
   `docs/DECISIONS.md` D-081.
 
 Zie `docs/MIGRATIONS.md` voor het volledige migratieoverzicht per

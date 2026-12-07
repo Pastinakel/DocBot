@@ -24,8 +24,7 @@ Bestanden
 ---------
 - `DocBot.ahk` — stabiele release 2.4 met de huidige GUI,
   telefoniefunctionaliteit, hotstrings, snelkiesnummers en pakketbeheer.
-- `packages/` — versieerbare ingebouwde hotstringpakketten plus manifest, en
-  `toetsreeksen.json` met voorgedefinieerde toetsreeksen.
+- `packages/` — versieerbare ingebouwde hotstringpakketten plus manifest.
 - `ThirdParty/ColorButton/` — custom-draw ondersteuning voor de moderne
   knoppen, inclusief de oorspronkelijke MIT-licentie.
 - `ThirdParty/JXON/` — JSON-library van TheArkive voor het laden en opslaan
@@ -247,9 +246,12 @@ applicatie die je zelf kiest. Handig als je dezelfde handelingen steeds
 herhaalt, bijvoorbeeld bij het voorbereiden van stukken: Shift+Esc,
 Pijl omlaag, Alt+V, Alt+Q, stuk lezen, en weer opnieuw.
 
-- Beheer toetsreeksen op de pagina **Toetsreeksen**. Met **Nieuw** maak je
-  er zelf een; met **Uit pakket...** neem je een voorgedefinieerde reeks over
-  als eigen kopie.
+- Beheer toetsreeksen op de pagina **Toetsreeksen**. Bij de eerste start
+  staan daar drie standaardreeksen voor HiX: **Volgende stuk beoordelen**
+  (Alt+Shift+V), **Vorige stuk** (Alt+Shift+C) en **Voorblad en Naslag
+  openen** (Alt+Shift+O: Alt+V, 100 ms wachten, Alt+Q). Kies daarvoor eerst
+  met **Wijzig** de HiX-applicatie; tot dan staan ze op "Geen applicatie".
+  Met **Nieuw** maak je er zelf een.
 - Per reeks kies je een naam, een sneltoets met minstens Ctrl of Alt
   (bijvoorbeeld Alt+Shift+V), de applicatie waarin de reeks werkt en de
   stappen. Zet iedere stap op een eigen regel, zoals `Shift+Esc`,
@@ -262,7 +264,7 @@ Pijl omlaag, Alt+V, Alt+Q, stuk lezen, en weer opnieuw.
   een andere applicatie actief wordt.
 - DocBot weet niet wat de toetsen in de applicatie doen en leest daar niets
   uit. Controleer zelf wat een reeks doet voordat je hem gebruikt. De
-  meegeleverde reeksen openen alleen schermen en panelen; ze accorderen of
+  standaardreeksen openen alleen schermen en panelen; ze accorderen of
   versturen niets.
 - Toetsreeksen worden niet meegeteld in de telemetrie. Het lokale
   standaardlog noemt alleen een interne ID, de programmanaam en het aantal
@@ -550,8 +552,8 @@ Changelog
   DocBot een vaste reeks toetsen af, zoals Shift+Esc, Pijl omlaag, Alt+V en
   Alt+Q. Dat scheelt veel herhaald werk, bijvoorbeeld bij het voorbereiden
   van stukken. Je kiest per reeks zelf de applicatie; daarbuiten doet de
-  sneltoets niets, en DocBot stopt als je naar een ander programma gaat. Je
-  kunt reeksen zelf maken of uit een pakket overnemen.
+  sneltoets niets, en DocBot stopt als je naar een ander programma gaat. Er
+  staan drie standaardreeksen voor HiX klaar en je kunt zelf reeksen maken.
 - Snelkiesnummers en sms-standaardteksten staan nu, net als de Belactie,
   in het Windows-register in plaats van op OneDrive. Bij een
   OneDrive-storing werken bellen, snelkiesnummers en sms met

@@ -22,7 +22,7 @@
 ; (ClassifyDebugLogChunk; docs/DECISIONS.md D-062) en de herkenning van
 ; genegeerde klembordbronnen zoals TeleQ (MatchIgnoredClipboardSource;
 ; docs/DECISIONS.md D-072), en de pure logica van toetsreeksen: stappen,
-; sneltoetsen, programmanamen, items en de bibliotheek
+; sneltoetsen, programmanamen, items en de standaardreeksen
 ; (ParseKeySequenceStep e.v.; docs/DECISIONS.md D-081).
 ; Dit dekt bewust niet de bestands-I/O, GUI-vernieuwing of showMessage-paden
 ; van LoadHotstringsFromJson/LoadSpeedDialFromJson zelf, en ook niet de
@@ -62,7 +62,7 @@ RunSelfTests() {
     RunSelfTestCase(results, "TestKeySequenceHotkey", TestKeySequenceHotkey)
     RunSelfTestCase(results, "TestNormalizeKeySequenceProcess", TestNormalizeKeySequenceProcess)
     RunSelfTestCase(results, "TestNormalizeKeySequenceItem", TestNormalizeKeySequenceItem)
-    RunSelfTestCase(results, "TestParseKeySequenceLibraryDocument", TestParseKeySequenceLibraryDocument)
+    RunSelfTestCase(results, "TestDefaultKeySequences", TestDefaultKeySequences)
 
     logText := ""
     for _, line in results["lines"]
@@ -684,46 +684,24 @@ TestNormalizeKeySequenceItem(results) {
     AssertTrue(results, "Een item zonder applicatie is ongeldig", GetKeySequenceItemProblem(noApp) != "")
 }
 
-TestParseKeySequenceLibraryDocument(results) {
-    document := Map(
-        "schemaVersion", 1,
-        "packages", [Map(
-            "id", "voorbeeld",
-            "name", "Voorbeeld",
-            "items", [Map(
-                "id", "voorbeeld-0001",
-                "name", "Volgend stuk",
-                "steps", ["shift-esc", "omlaag"],
-                "hotkey", "+!V",
-                "app", "Voorbeeld.exe"
-            ), Map(
-                "id", "voorbeeld-0002",
-                "name", "Zonder modificatie",
-                "steps", ["Tab"],
-                "hotkey", "v"
-            )]
-        )]
-    )
-    packages := ParseKeySequenceLibraryDocument(document, 1)
-    AssertEqual(results, "Bibliotheek levert één pakket", packages.Length, 1)
-    first := packages[1]["Items"][1]
-    AssertEqual(results, "Bibliotheekstappen krijgen de vaste weergave", JoinKeySequenceSteps(first["Steps"]), "Shift+Esc, Pijl omlaag")
-    AssertEqual(results, "Voorgestelde sneltoets wordt genormaliseerd", first["Hotkey"], "!+v")
-    AssertEqual(results, "Voorgestelde applicatie wordt genormaliseerd", first["AppProcess"], "voorbeeld.exe")
-    AssertEqual(results, "Een ongeldige voorgestelde sneltoets vervalt", packages[1]["Items"][2]["Hotkey"], "")
+TestDefaultKeySequences(results) {
+    defaults := DefaultKeySequences()
+    AssertEqual(results, "Er zijn drie standaardreeksen", defaults.Length, 3)
 
-    threw := false
-    try ParseKeySequenceLibraryDocument(Map("schemaVersion", 2, "packages", []), 1)
-    catch
-        threw := true
-    AssertTrue(results, "Een nieuwere bibliotheekversie wordt geweigerd", threw)
+    seenHotkeys := Map()
+    seenIds := Map()
+    for _, item in defaults {
+        AssertTrue(results, "Standaardreeks '" item["Name"] "' heeft geldige stappen", ParseKeySequenceSteps(item["Steps"]).Length > 0)
+        AssertEqual(results, "Standaardreeks '" item["Name"] "' heeft een geldige sneltoets", ValidateKeySequenceHotkey(item["Hotkey"]), "")
+        AssertTrue(results, "Standaardreeks '" item["Name"] "' heeft een unieke sneltoets", !seenHotkeys.Has(item["Hotkey"]))
+        AssertTrue(results, "Standaardreeks '" item["Name"] "' heeft een unieke ID", !seenIds.Has(item["Id"]))
+        AssertEqual(results, "Standaardreeks '" item["Name"] "' wacht op de keuze van de applicatie", item["AppProcess"], "")
+        seenHotkeys[item["Hotkey"]] := true
+        seenIds[item["Id"]] := true
+    }
 
-    invalidDocument := Map(
-        "packages", [Map("id", "p", "name", "P", "items", [Map("id", "i", "name", "I", "steps", ["Onzin+X"])])]
-    )
-    threw := false
-    try ParseKeySequenceLibraryDocument(invalidDocument, 1)
-    catch
-        threw := true
-    AssertTrue(results, "Een bibliotheekitem met een ongeldige stap wordt geweigerd", threw)
+    third := defaults[3]
+    AssertEqual(results, "De derde standaardreeks opent Voorblad en Naslag", third["Name"], "Voorblad en Naslag openen")
+    AssertEqual(results, "Voorblad en Naslag gebruikt Alt+Shift+O", FormatKeySequenceHotkey(third["Hotkey"]), "Alt+Shift+O")
+    AssertEqual(results, "Voorblad en Naslag: Alt+V, 100 ms, Alt+Q", JoinKeySequenceSteps(third["Steps"]), "Alt+V, Wacht 100, Alt+Q")
 }

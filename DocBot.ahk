@@ -38,7 +38,7 @@ if HasCommandLineArgument("--selftest") {
     ExitApp(exitCode)
 }
 
-global AppVersion := "2.5-toetsreeksen.1"
+global AppVersion := "2.5-toetsreeksen.2"
 
 ; Toegang tot het debugvenster is gekoppeld aan het Windows-account, niet
 ; aan een instelling die iedereen zelf kan aanzetten.
@@ -298,24 +298,20 @@ global SmsDefaultTexts := Map()
 
 ; Toetsreeksen (D-081): een sneltoets die in één, door de gebruiker gekozen
 ; applicatie een vaste reeks toetsaanslagen afspeelt. KeySequences bevat de
-; persoonlijke reeksen uit toetsreeksen.json; KeySequenceLibrary de
-; voorgedefinieerde reeksen uit packages\toetsreeksen.json die de gebruiker
-; als kopie kan overnemen. RuntimeKeySequenceHotkeys houdt bij welke
+; persoonlijke reeksen uit toetsreeksen.json; bij de eerste start gevuld met
+; DefaultKeySequences(). RuntimeKeySequenceHotkeys houdt bij welke
 ; sneltoetsvarianten op dit moment bij AutoHotkey geregistreerd zijn;
 ; KeySequenceWindowCriteria bewaart per programmanaam hetzelfde HotIf-
 ; functieobject, omdat AutoHotkey een variant alleen via precies dat object
 ; terugvindt. Allemaal vóór de opslagladers en BuildMainGui() nodig.
 global KeySequenceSchemaVersion := 1
-global KeySequenceLibrarySchemaVersion := 1
 global KeySequences := []
-global KeySequenceLibrary := []
 global KeySequenceStatus := Map()
 global RuntimeKeySequenceHotkeys := []
 global KeySequenceWindowCriteria := Map()
 global KeySequenceRunning := false
 global KeySequenceLV := 0
 global KeySequenceEditorGui := 0
-global KeySequencePickerGui := 0
 
 global MainGui := 0
 global Pages := Map("overzicht", [], "telefonie", [], "tekstvervanging", [], "toetsreeksen", [], "instellingen", [], "help", [], "over", [])
@@ -573,7 +569,6 @@ global DegradedGateRangeStart := Map()
 ; gebruikersmap alleen als die nét nog niet lukte.
 StorageRetry_RunInitialAttemptForUserDataDir()
 InitializeBundledPackages()
-InitializeKeySequenceLibrary()
 StorageRetry_RunInitialAttempt()
 SetTimer(WriteTelephonyBackupIfDirty, -5000)
 ReloadRuntimeHotstrings()
@@ -997,23 +992,16 @@ BuildMainGui() {
     ; Eindigt net als de andere pagina's op y=648.
     AddCard("toetsreeksen", 236, 92, 736, 556)
     AddCardLabel("toetsreeksen", 260, 114, 300, 24, "Toetsreeksen", "s14 bold c" C["Text"])
-    AddFlatButton(
-        "toetsreeksen",
-        756, 106, 200, 36,
-        Chr(0xE8F1) "  Uit pakket...",
-        ShowKeySequencePackagePicker,
-        false
-    )
 
     KeySequenceLV := MainGui.AddListView(
         "x252 y152 w704 h430 Grid -Multi",
         ["Status", "Naam", "Sneltoets", "Applicatie", "Stappen", "ID"]
     )
-    KeySequenceLV.ModifyCol(1, 80)
+    KeySequenceLV.ModifyCol(1, 110)
     KeySequenceLV.ModifyCol(2, 170)
     KeySequenceLV.ModifyCol(3, 120)
     KeySequenceLV.ModifyCol(4, 120)
-    KeySequenceLV.ModifyCol(5, 210)
+    KeySequenceLV.ModifyCol(5, 180)
     KeySequenceLV.ModifyCol(6, 0)  ; stabiele ID blijft aan de rij gekoppeld bij sorteren
     KeySequenceLV.OnEvent("DoubleClick", EditSelectedKeySequence)
     AddPageControl("toetsreeksen", KeySequenceLV)
@@ -1233,8 +1221,8 @@ BuildMainGui() {
         "Met een toetsreeks speelt DocBot op één sneltoets een vaste reeks toetsen af, "
         "bijvoorbeeld Shift+Esc, Pijl omlaag, Alt+V en Alt+Q. Dat scheelt werk als je "
         "dezelfde handelingen steeds herhaalt."
-        "`r`n`r`nOpen Toetsreeksen in DocBot en klik op Nieuw, of kies met Uit pakket "
-        "een voorgedefinieerde reeks. Geef de reeks een naam, kies een sneltoets met Ctrl "
+        "`r`n`r`nOpen Toetsreeksen in DocBot. Daar staan al drie standaardreeksen voor HiX; "
+        "kies daarvoor eerst met Wijzig de applicatie. Met Nieuw maak je een eigen reeks. Geef de reeks een naam, kies een sneltoets met Ctrl "
         "of Alt (bijvoorbeeld Alt+Shift+V) en kies de applicatie waarin de reeks werkt. "
         "Zet elke stap op een eigen regel; Wacht 500 voegt een pauze van 500 ms toe."
         "`r`n`r`nDe sneltoets werkt alleen als die applicatie het actieve venster is. "
@@ -1242,7 +1230,7 @@ BuildMainGui() {
         "andere applicatie actief, dan stopt DocBot de reeks."
         "`r`n`r`nDocBot weet niet wat de toetsen in de applicatie doen. Controleer dat "
         "zelf voordat je een reeks gaat gebruiken.",
-        ["Toetsreeksen", "Nieuw", "Uit pakket", "Wacht 500", "alleen", "stopt DocBot de reeks", "DocBot weet niet wat de toetsen in de applicatie doen"],
+        ["Toetsreeksen", "Wijzig", "Nieuw", "Wacht 500", "alleen", "stopt DocBot de reeks", "DocBot weet niet wat de toetsen in de applicatie doen"],
         Map("Toetsreeksen", "toetsreeksen")
     )
     RefreshHelpAccordion()
@@ -11095,8 +11083,8 @@ HandleAppExit(*) {
 ; uitsluitend wanneer de door de gebruiker gekozen applicatie (procesnaam)
 ; het actieve venster is. DocBot leest daarbij niets uit die applicatie,
 ; gebruikt het klembord niet en voegt geen eigen inhoud toe: de stappen zijn
-; vaste toetsen die de gebruiker zelf heeft ingesteld of uit een pakket heeft
-; overgenomen. Zie docs/DECISIONS.md D-081.
+; vaste toetsen die de gebruiker zelf heeft ingesteld of als standaardreeks
+; heeft gekregen. Zie docs/DECISIONS.md D-081.
 ;
 ; De pure functies (Parse*/Normalize*/Validate*/Format*/Split*/Join*) raken
 ; geen globals, bestanden of GUI aan en worden gedekt door
@@ -11415,136 +11403,42 @@ GetKeySequenceItemProblem(item) {
     return ""
 }
 
-; Leest packages\toetsreeksen.json: voorgedefinieerde toetsreeksen, per
-; pakket gegroepeerd. Een gebruiker neemt er een kopie van over; latere
-; wijzigingen aan de bibliotheek veranderen een overgenomen reeks niet.
-; Een ongeldig item maakt de hele bibliotheek ongeldig, zodat een fout op
-; de bron direct zichtbaar is in plaats van stil een reeks te missen.
-ParseKeySequenceLibraryDocument(document, supportedSchemaVersion) {
-    if !(document is Map)
-        throw Error("De toetsreeksbibliotheek moet een JSON-object zijn.")
-
-    schemaVersion := ReadSchemaVersion(document)
-    RejectNewerSchemaVersion(schemaVersion, supportedSchemaVersion, "De toetsreeksbibliotheek")
-
-    if !document.Has("packages") || !(document["packages"] is Array)
-        throw Error("Het veld 'packages' ontbreekt of is geen lijst.")
-
-    packages := []
-    seenPackageIds := Map()
-    for packageIndex, rawPackage in document["packages"] {
-        if !(rawPackage is Map)
-            throw Error("Pakket " packageIndex " is geen object.")
-
-        packageId := ReadKeySequenceText(rawPackage, "id")
-        packageName := ReadKeySequenceText(rawPackage, "name")
-        if packageId = "" || packageName = ""
-            throw Error("Pakket " packageIndex " mist 'id' of 'name'.")
-        if seenPackageIds.Has(packageId)
-            throw Error("Dubbel pakket-id: " packageId)
-        seenPackageIds[packageId] := true
-
-        if !rawPackage.Has("items") || !(rawPackage["items"] is Array)
-            throw Error("Pakket " packageId ": 'items' ontbreekt of is geen lijst.")
-
-        items := []
-        seenItemIds := Map()
-        for itemIndex, rawItem in rawPackage["items"] {
-            if !(rawItem is Map)
-                throw Error("Pakket " packageId ": item " itemIndex " is geen object.")
-
-            itemId := ReadKeySequenceText(rawItem, "id")
-            itemName := ReadKeySequenceText(rawItem, "name")
-            if itemId = "" || itemName = ""
-                throw Error("Pakket " packageId ": item " itemIndex " mist 'id' of 'name'.")
-            if seenItemIds.Has(itemId)
-                throw Error("Pakket " packageId ": dubbel item-id " itemId)
-            seenItemIds[itemId] := true
-
-            if !rawItem.Has("steps") || !(rawItem["steps"] is Array)
-                throw Error("Toetsreeks " itemId ": 'steps' ontbreekt of is geen lijst.")
-            try {
-                displaySteps := NormalizeKeySequenceStepTexts(rawItem["steps"])
-            } catch as stepsError {
-                throw Error("Toetsreeks " itemId ": " stepsError.Message)
-            }
-
-            ; Een voorgestelde sneltoets of applicatie is optioneel; een
-            ; ongeldige waarde wordt genegeerd en de gebruiker kiest zelf.
-            hotkeyText := NormalizeKeySequenceHotkey(ReadKeySequenceText(rawItem, "hotkey"))
-            if hotkeyText != "" && ValidateKeySequenceHotkey(hotkeyText) != ""
-                hotkeyText := ""
-
-            delay := KeySequenceDefaultStepDelayMs()
-            if rawItem.Has("stepDelayMs") && !IsObject(rawItem["stepDelayMs"]) && IsNumber(rawItem["stepDelayMs"])
-                delay := Max(0, Min(Integer(rawItem["stepDelayMs"]), KeySequenceMaxStepDelayMs()))
-
-            items.Push(Map(
-                "Id", itemId,
-                "Name", itemName,
-                "Description", ReadKeySequenceText(rawItem, "description"),
-                "Steps", displaySteps,
-                "Hotkey", hotkeyText,
-                "AppProcess", NormalizeKeySequenceProcess(ReadKeySequenceText(rawItem, "app")),
-                "StepDelayMs", delay
-            ))
-        }
-
-        packages.Push(Map(
-            "Id", packageId,
-            "Name", packageName,
-            "Description", ReadKeySequenceText(rawPackage, "description"),
-            "Items", items
-        ))
+; De standaardreeksen voor HiX (D-081). Zonder applicatie: de programmanaam
+; van HiX verschilt per werkplek, dus de gebruiker kiest die eerst met
+; Wijzig; tot dan heeft de reeks de status "Geen applicatie" en is de
+; sneltoets niet actief. Alleen toegevoegd zolang toetsreeksen.json nog niet
+; bestaat (eerste start); een verwijderde standaardreeks komt niet terug.
+DefaultKeySequences() {
+    defaults := [
+        ["standaard-volgende-stuk", "Volgende stuk beoordelen", "!+v", ["Shift+Esc", "Pijl omlaag", "Alt+V", "Alt+Q"]],
+        ["standaard-vorige-stuk", "Vorige stuk", "!+c", ["Shift+Esc", "Pijl omhoog", "Alt+V", "Alt+Q"]],
+        ["standaard-voorblad-naslag", "Voorblad en Naslag openen", "!+o", ["Alt+V", "Wacht 100", "Alt+Q"]]
+    ]
+    items := []
+    for _, entry in defaults {
+        items.Push(NormalizeKeySequenceItem(Map(
+            "Id", entry[1],
+            "Name", entry[2],
+            "Enabled", true,
+            "Hotkey", entry[3],
+            "AppProcess", "",
+            "Steps", entry[4],
+            "StepDelayMs", KeySequenceDefaultStepDelayMs(),
+            "Origin", "default"
+        )))
     }
-    return packages
+    return items
 }
 
 ; ---------------------------------------------------------------------------
-; Toetsreeksen - opslag en bibliotheek
+; Toetsreeksen - opslag
 ; ---------------------------------------------------------------------------
-
-InitializeKeySequenceLibrary() {
-    global BundledPackageDir, KeySequenceLibrary, KeySequenceLibrarySchemaVersion
-
-    KeySequenceLibrary := []
-    if BundledPackageDir = ""
-        return false
-
-    path := BundledPackageDir "\toetsreeksen.json"
-    if !FileExist(path) {
-        DebugLog("i", "Toetsreekspakketten", "Geen bibliotheek gevonden: " path)
-        return true
-    }
-
-    try {
-        KeySequenceLibrary := ParseKeySequenceLibraryDocument(
-            LoadBundledJsonFile(path),
-            KeySequenceLibrarySchemaVersion
-        )
-        itemCount := 0
-        for _, package in KeySequenceLibrary
-            itemCount += package["Items"].Length
-        DebugLog(
-            "✓",
-            "Toetsreekspakketten",
-            Format("{1} pakket(ten), {2} toetsreeks(en) geladen.", KeySequenceLibrary.Length, itemCount)
-        )
-        return true
-    } catch as error {
-        KeySequenceLibrary := []
-        ReportStorageError(
-            "De voorgedefinieerde toetsreeksen konden niet worden geladen.`n`n" error.Message,
-            false
-        )
-        return false
-    }
-}
 
 ; Lader "Toetsreeksen" (StorageRetryLoaders). Wacht tot de gebruikersmap
 ; er is, zodat een nog niet zichtbaar bestand niet als "nog geen
-; toetsreeksen" wordt gelezen. Zonder bestand begint de lijst leeg; er
-; wordt pas iets geschreven als de gebruiker een reeks opslaat.
+; toetsreeksen" wordt gelezen. Zonder bestand (eerste start) begint de lijst
+; met de standaardreeksen, die meteen worden opgeslagen; mislukt dat, dan
+; probeert de lader het later opnieuw.
 InitializeKeySequenceStorage() {
     global DefaultKeySequenceFile, KeySequences
 
@@ -11552,8 +11446,11 @@ InitializeKeySequenceStorage() {
         return false
 
     if !FileExist(DefaultKeySequenceFile) {
-        KeySequences := []
+        KeySequences := DefaultKeySequences()
+        if !WriteKeySequencesToJson(DefaultKeySequenceFile, false)
+            return false
         ReloadKeySequenceHotkeys()
+        RefreshKeySequenceList()
         return true
     }
 
@@ -11630,8 +11527,10 @@ SaveKeySequences(showError := true) {
         ReportStorageError("De toetsreeksen zijn nog niet geladen en kunnen nog niet worden opgeslagen.", showError)
         return false
     }
+    return WriteKeySequencesToJson(DefaultKeySequenceFile, showError)
+}
 
-    path := DefaultKeySequenceFile
+WriteKeySequencesToJson(path, showError) {
     tempPath := path ".tmp"
     backupPath := path ".bak"
 
@@ -11723,7 +11622,9 @@ ReloadKeySequenceHotkeys() {
 
         problem := GetKeySequenceItemProblem(item)
         if problem != "" {
-            KeySequenceStatus[item["Id"]] := "Ongeldig"
+            KeySequenceStatus[item["Id"]] := NormalizeKeySequenceProcess(item["AppProcess"]) = ""
+                ? "Geen applicatie"
+                : "Ongeldig"
             DebugLog("!", "Toetsreeks", "Overgeslagen (" item["Id"] "): " problem)
             continue
         }
@@ -12140,110 +12041,6 @@ SaveKeySequenceFromEditor(fields, existingId, origin, *) {
             "DocBot",
             "Icon!"
         )
-}
-
-; Keuzevenster voor de voorgedefinieerde toetsreeksen. Overnemen opent het
-; gewone bewerkvenster met een kopie, zodat de gebruiker zelf de applicatie
-; en sneltoets kiest of bevestigt.
-ShowKeySequencePackagePicker(*) {
-    global MainGui, C, KeySequenceLibrary, KeySequencePickerGui
-
-    if KeySequenceLibrary.Length = 0 {
-        MsgBox("Er zijn geen voorgedefinieerde toetsreeksen beschikbaar.", "DocBot", "Iconi")
-        return
-    }
-
-    if IsObject(KeySequencePickerGui)
-        try KeySequencePickerGui.Destroy()
-
-    dlg := Gui("+Owner" MainGui.Hwnd " -MaximizeBox -MinimizeBox", "DocBot - Toetsreeks uit pakket")
-    KeySequencePickerGui := dlg
-    dlg.BackColor := C["Window"]
-    dlg.SetFont("s10 c" C["Text"], "Segoe UI")
-
-    heading := dlg.AddText("x24 y18 w572 h30 Background" C["Window"], "Toetsreeks uit pakket")
-    heading.SetFont("s16 bold c" C["Text"], "Segoe UI")
-
-    explanation := dlg.AddText(
-        "x24 y50 w572 h34 Background" C["Window"],
-        "Kies een voorgedefinieerde toetsreeks. Je krijgt een eigen kopie, waarvoor je zelf de sneltoets en applicatie instelt."
-    )
-    explanation.SetFont("s9 c" C["Muted"], "Segoe UI")
-
-    listView := dlg.AddListView("x24 y94 w572 h220 Grid -Multi", ["Pakket", "Naam", "Stappen", "Sleutel"])
-    listView.ModifyCol(1, 120)
-    listView.ModifyCol(2, 180)
-    listView.ModifyCol(3, 250)
-    listView.ModifyCol(4, 0)
-
-    entries := Map()
-    for _, package in KeySequenceLibrary {
-        for _, libraryItem in package["Items"] {
-            key := package["Id"] "/" libraryItem["Id"]
-            entries[key] := Map("Package", package, "Item", libraryItem)
-            listView.Add("", package["Name"], libraryItem["Name"], JoinKeySequenceSteps(libraryItem["Steps"]), key)
-        }
-    }
-
-    description := dlg.AddText("x24 y324 w572 h52 Background" C["Window"], "")
-    description.SetFont("s9 c" C["Muted"], "Segoe UI")
-    listView.OnEvent("ItemSelect", UpdateKeySequencePickerDescription.Bind(listView, entries, description))
-
-    cancelButton := dlg.AddButton("x324 y392 w128 h36", "Annuleren")
-    adoptButton := dlg.AddButton("x468 y392 w128 h36 Default", "Overnemen...")
-    cancelButton.OnEvent("Click", CloseKeySequencePicker)
-    adoptButton.OnEvent("Click", AdoptKeySequenceFromPicker.Bind(listView, entries))
-    listView.OnEvent("DoubleClick", AdoptKeySequenceFromPicker.Bind(listView, entries))
-    dlg.OnEvent("Escape", CloseKeySequencePicker)
-    dlg.OnEvent("Close", CloseKeySequencePicker)
-
-    if listView.GetCount() {
-        listView.Modify(1, "Select Focus")
-        UpdateKeySequencePickerDescription(listView, entries, description)
-    }
-    dlg.Show("w620 h448 Center")
-}
-
-UpdateKeySequencePickerDescription(listView, entries, description, *) {
-    row := listView.GetNext()
-    if !row {
-        description.Value := ""
-        return
-    }
-    entry := entries[listView.GetText(row, 4)]
-    text := entry["Item"]["Description"]
-    if text = ""
-        text := entry["Package"]["Description"]
-    description.Value := text
-}
-
-CloseKeySequencePicker(*) {
-    global KeySequencePickerGui
-
-    if IsObject(KeySequencePickerGui)
-        try KeySequencePickerGui.Destroy()
-    KeySequencePickerGui := 0
-}
-
-AdoptKeySequenceFromPicker(listView, entries, *) {
-    row := listView.GetNext()
-    if !row {
-        MsgBox("Selecteer eerst een toetsreeks.", "DocBot", "Iconi")
-        return
-    }
-
-    key := listView.GetText(row, 4)
-    libraryItem := entries[key]["Item"]
-    CloseKeySequencePicker()
-    ShowKeySequenceEditor(Map(
-        "Name", libraryItem["Name"],
-        "Enabled", true,
-        "Hotkey", libraryItem["Hotkey"],
-        "AppProcess", libraryItem["AppProcess"],
-        "Steps", libraryItem["Steps"].Clone(),
-        "StepDelayMs", libraryItem["StepDelayMs"],
-        "Origin", "package:" key
-    ))
 }
 
 ; =============================================================================

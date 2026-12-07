@@ -764,7 +764,7 @@ At minimum, validate the following on the managed Windows environment and, where
 
 ## P1 — Validate key sequences on Windows (D-081, open)
 
-Implemented on `claude/project-thread-pihej2` (`2.5-toetsreeksen.1`), not
+Implemented on `claude/project-thread-pihej2` (`2.5-toetsreeksen.2`), not
 yet run on Windows. Check before merging to `develop`:
 
 - [ ] `/Validate` and `--selftest` pass (new key-sequence self-tests).
@@ -780,7 +780,10 @@ yet run on Windows. Check before merging to `develop`:
       notification.
 - [ ] HiX's real process name, and whether HiX runs locally or through a
       remote-app client in production (D-081 consequence).
-- [ ] "Uit pakket..." adopts the HiX example and opens the editor.
+- [ ] First run creates the three HiX defaults with status "Geen applicatie";
+      after choosing HiX via Wijzig they become Actief.
+- [ ] Alt+Shift+O (Voorblad en Naslag openen) waits 100 ms between Alt+V and
+      Alt+Q.
 
 ---
 

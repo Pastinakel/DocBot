@@ -442,7 +442,7 @@ toetsen af in één, door de medewerker gekozen applicatie
   gelogd.
 - Telemetrie verandert niet: toetsreeksen worden niet geteld of verzonden.
 
-De voorgedefinieerde reeksen in `packages/toetsreeksen.json` bevatten geen
+De meegeleverde standaardreeksen (in de broncode) bevatten geen
 persoonsgegevens.
 
 ### 3.5 Snelkiesnummers en instellingen

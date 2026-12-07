@@ -50,7 +50,7 @@ DocBot verwerkt als functionele invoer:
 - ingeschakelde hotstrings uit meegeleverde pakketten;
 - door de gebruiker ingestelde toetsreeksen: een sneltoets, de programmanaam
   van de applicatie waarin de reeks werkt en een vaste reeks toetsen, zelf
-  gemaakt of als kopie overgenomen uit een meegeleverd pakket;
+  gemaakt of als meegeleverde standaardreeks aangepast;
 - telefoonnummers die op het Windows-klembord worden geplaatst, behalve
   nummers die worden gekopieerd terwijl TeleQ het actieve venster is: die
   zijn bedoeld om een patiënt in HiX op te zoeken en worden genegeerd;
@@ -130,7 +130,7 @@ medische beslissing en verzendt geen SMS-bericht zelfstandig.
   doen en leest daar niets uit. De gebruiker stelt de reeks in, controleert
   het effect en start iedere reeks zelf met de sneltoets. Toetsreeksen zijn
   bedoeld om repetitieve navigatie te vereenvoudigen, zoals het openen van
-  schermen en panelen; de meegeleverde reeksen accorderen, ondertekenen of
+  schermen en panelen; de meegeleverde standaardreeksen accorderen, ondertekenen of
   verzenden niets.
 
 ## 8. Uitgesloten medische toepassingen

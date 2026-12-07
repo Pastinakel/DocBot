@@ -377,7 +377,7 @@ process.
 
 ```text
 toetsreeksen.json --(loader "Toetsreeksen")--> KeySequences
-packages/toetsreeksen.json --InitializeKeySequenceLibrary()--> KeySequenceLibrary (read-only, copied on adopt)
+no file yet --DefaultKeySequences()--> three HiX defaults without application, written once
 KeySequences --ReloadKeySequenceHotkeys()--> Hotkey() variants under HotIf(WinActive ahk_exe <process>)
 hotkey press --> RunKeySequenceHotkey(): KeyWait modifiers up -> per step: check process still active -> Send
 ```
@@ -390,7 +390,8 @@ hotkey press --> RunKeySequenceHotkey(): KeyWait modifiers up -> per step: check
   (`KeySequenceWindowCriteria`), because AutoHotkey identifies a hotkey
   variant by that exact object. The same hotkey may exist in several
   applications; within one application the first enabled item wins and later
-  ones get status `Conflict`. Invalid items get `Ongeldig`; `Hotkey()`
+  ones get status `Conflict`. Items without an application get
+  `Geen applicatie`, other invalid items `Ongeldig`; `Hotkey()`
   failures get `Fout`. Every reload first switches all previous variants
   `Off`.
 - Execution: one sequence at a time (`KeySequenceRunning`); waits up to 2 s

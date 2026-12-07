@@ -185,9 +185,10 @@ tekst uit in het actieve venster.
 Sinds 2.5 kan een gebruiker een toetsreeks instellen: een sneltoets
 (minstens Ctrl of Alt), de programmanaam van één applicatie en een vaste
 reeks toetsen, bijvoorbeeld Shift+Esc, Pijl omlaag, Alt+V, Alt+Q om in een
-dossierapplicatie naar het volgende stuk te gaan en panelen te openen. Een
-voorgedefinieerde reeks uit `packages/toetsreeksen.json` wordt als kopie
-overgenomen; de gebruiker kiest of bevestigt zelf sneltoets en applicatie
+dossierapplicatie naar het volgende stuk te gaan en panelen te openen.
+DocBot levert bij de eerste start drie standaardreeksen voor HiX mee
+(volgende stuk, vorige stuk, Voorblad en Naslag openen), zonder applicatie:
+die kiest de gebruiker zelf voordat de sneltoets werkt
 (`docs/DECISIONS.md` D-081).
 
 DocBot speelt de reeks alleen af nadat de gebruiker de sneltoets heeft
@@ -202,8 +203,8 @@ Een toetsreeks kan in een dossierapplicatie in principe iedere handeling
 uitvoeren die met het toetsenbord bereikbaar is. DocBot bepaalt niet welke
 handeling dat is en neemt geen beslissing over de inhoud; die keuze en de
 controle blijven bij de gebruiker (`docs/INTENDED_PURPOSE.md` §7). De
-meegeleverde reeksen openen alleen schermen en panelen en accorderen,
-ondertekenen of verzenden niets. Een meegeleverde reeks die dat wel zou
+meegeleverde standaardreeksen openen alleen schermen en panelen en accorderen,
+ondertekenen of verzenden niets. Een standaardreeks die dat wel zou
 doen, is een wijziging van klinische pakketinhoud en valt onder de
 herbeoordeling in §8.3.
 

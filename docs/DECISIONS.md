@@ -4259,7 +4259,7 @@ speed dials, SMS default texts and call action.
 
 **Status:** Provisional. Requested by the project owner on 2026-12-02 and
 implemented on `claude/project-thread-pihej2`
-(`AppVersion 2.5-toetsreeksen.1`). Not yet functionally validated on
+(`AppVersion 2.5-toetsreeksen.2`). Not yet functionally validated on
 Windows (D-037). Numbered D-081 because `release/2.5-rc` already uses D-080.
 
 **Background**
@@ -4279,11 +4279,15 @@ approval or sign-off step is automated.
   it is not fixed to HiX. The choice is a process name (e.g. `winword.exe`),
   picked from the open windows or typed. Window titles are never stored,
   because they can contain patient data.
-- Predefined sequences ("pakketten") live in `packages/toetsreeksen.json`,
-  read live from the same source as the hotstring packages. Adopting one
-  creates an editable personal copy; the user sets or confirms hotkey and
-  application. No package state, statuses or reconciliation as with
-  hotstring packages: library updates do not change adopted copies.
+- No packages of predefined sequences for now (project owner, 2026-12-07,
+  after reviewing the mockup; they may be added later). Instead three
+  defaults are written once on first run (`DefaultKeySequences()`):
+  "Volgende stuk beoordelen" (Alt+Shift+V: Shift+Esc, Down, Alt+V, Alt+Q),
+  "Vorige stuk" (Alt+Shift+C: Shift+Esc, Up, Alt+V, Alt+Q) and
+  "Voorblad en Naslag openen" (Alt+Shift+O: Alt+V, wait 100 ms, Alt+Q). They
+  have no application, because HiX's process name differs per workplace;
+  until the user picks one their status is "Geen applicatie" and the hotkey
+  is not registered. A deleted default does not come back.
 - Steps are human-readable lines (`Shift+Esc`, `Pijl omlaag`, `Alt+V`,
   `Wacht 500`), Dutch and English key names, `+` or `-` as separator, stored
   in one canonical display form and translated to `Send` syntax at run time.
@@ -4304,8 +4308,8 @@ approval or sign-off step is automated.
   qualification is unchanged (`docs/REGULATORY_ASSESSMENT.md` §5.2b/§7).
 - Binding to one process and stopping on a window change limits the main
   risk: blind keys landing in the wrong application.
-- A copy model for packages keeps the feature small; a central "managed"
-  package model can be added later if needed.
+- Defaults without an application keep the first run safe: no hotkey is
+  active until the user has chosen where it applies.
 
 **Consequences**
 
@@ -4313,8 +4317,8 @@ approval or sign-off step is automated.
   autonomous action and limitation. This is an extension of the approved
   intended purpose and needs the project owner's approval (the merge of this
   change).
-- A predefined sequence that would approve, sign or send something is a
-  change of clinical package content and requires reassessment first.
+- A default sequence that would approve, sign or send something is a
+  change of clinical content and requires reassessment first.
 - If the target application runs behind a remote-app client (e.g. Citrix),
   the process name is that client's, so a sequence would fire in every
   application shown through it. Open question for Windows validation.
