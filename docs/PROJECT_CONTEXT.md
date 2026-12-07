@@ -46,25 +46,26 @@ Windows.
 
 ## 3. Branch and release status at handover
 
-Repository state checked on 2026-11-13: the 2.5 release candidate is in
-progress.
+Repository state checked on 2026-12-07: DocBot 2.5 is released.
 
-- `release/2.5-rc` was branched from `develop` on 2026-11-13 and starts at
-  `AppVersion = 2.5-rc.1`. Only bugfixes, documentation and release
-  preparation go onto this branch; new features wait for 2.6. Each commit
-  that changes `DocBot.ahk` raises `rc.N` by one. It also contains the
-  `main`-only `packages/anest.json` spelling fix (PR #90), so the eventual
-  merge into `main` does not drop it.
-- The README changelog is finalized for 2.5 (2.4.1/2.4.2 collapsed into one
-  entry, `### 2.5 — Huidige stabiele release`). Before the stable 2.5
-  release: a final Windows test of the last RC build (`--selftest` plus a
-  functional telephony/registry check, with only one DocBot running), then
-  `AppVersion = 2.5`, a PR to `main`, the `v2.5` tag and bringing the
-  release fixes back into `develop`.
-- `main` is the production line and represents stable **DocBot 2.4.2**
-  (2.4 plus the "mvg" hotfixes, tagged `v2.4`; 2.4.1/2.4.2 carry no tag).
-  No further work is expected on `main` outside an explicitly requested
-  hotfix. Verify merge commits and tags against `git log`/`git tag`.
+- `release/2.5-rc` holds stable **DocBot 2.5**: `AppVersion = 2.5` in
+  release commit `9d9b355`, tagged with the annotated tag `v2.5`. It goes to
+  `main` via PR #101 (merge commit, not squash/rebase). Until that PR is
+  merged, `main` still holds 2.4.2. The full 2.5 feature/fix set is the
+  README `### 2.5 — Huidige stabiele release` changelog section. RC fixes:
+  telephony events parsed from `ResponseText` when `responseXML` is empty
+  (PR #97), phone-action dialogs no longer raise the main window (D-080,
+  PR #98), changelog finalized (PR #100).
+- `develop` gets the release back via `claude/2.5-terug-naar-develop`
+  (branch-local `AppVersion = 2.6-terug.1`); after that merge `develop`
+  starts the 2.6 development line at `AppVersion = 2.6-dev.1`. `CLAUDE.md`/
+  `AGENTS.md` describe the 2.6 cycle. Verify against `global AppVersion` in
+  `DocBot.ahk` before relying on this snapshot.
+- A 2.5 build uses the stable profile (`Documenten\DocBot`,
+  `HKCU\Software\DocBot`); its first start migrates real user data to the
+  registry. That migration was validated in the RC on the test profile.
+- `release/2.5-rc` can be deleted once PR #101 and the develop PR are
+  merged.
 
 - `release/2.4-rc` is the historical release branch for 2.4; expect it to be
   deleted after merging, no further work on it. The full 2.4 feature/fix set
