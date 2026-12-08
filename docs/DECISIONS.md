@@ -4287,7 +4287,10 @@ approval or sign-off step is automated.
   "Voorblad en Naslag openen" (Alt+Shift+O: Alt+V, wait 100 ms, Alt+Q). They
   are set to `ChipSoft.HiX.exe` but disabled (status "Uit"), so no hotkey
   is registered until the user switches a sequence on via Wijzig (project
-  owner, 2026-12-08; earlier they had no application at all). A deleted default does not come back.
+  owner, 2026-12-08; earlier they had no application at all). The
+  "Herstellen" button replaces all sequences with these defaults after a
+  confirmation (project owner, 2026-12-08); the previous file stays as
+  `toetsreeksen.json.bak`. A deleted default does not come back.
 - Steps are human-readable lines (`Shift+Esc`, `Pijl omlaag`, `Alt+V`,
   `Wacht 500`), Dutch and English key names, `+` or `-` as separator, stored
   in one canonical display form and translated to `Send` syntax at run time.

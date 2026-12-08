@@ -252,7 +252,8 @@ Pijl omlaag, Alt+V, Alt+Q, stuk lezen, en weer opnieuw.
   openen** (Alt+Shift+O: Alt+V, 100 ms wachten, Alt+Q). Ze staan al op de
   HiX-applicatie (`ChipSoft.HiX.exe`), maar staan uit; zet een reeks aan met
   **Wijzig** en vink **Actief** aan.
-  Met **Nieuw** maak je er zelf een.
+  Met **Nieuw** maak je er zelf een. Met **Herstellen** verwijder je alle
+  toetsreeksen en zet je de drie standaardreeksen terug (weer uit).
 - Per reeks kies je een naam, een sneltoets met minstens Ctrl of Alt
   (bijvoorbeeld Alt+Shift+V), de applicatie waarin de reeks werkt en de
   stappen. Zet iedere stap op een eigen regel, zoals `Shift+Esc`,
@@ -555,7 +556,7 @@ Changelog
   van stukken. Je kiest per reeks zelf de applicatie; daarbuiten doet de
   sneltoets niets, en DocBot stopt als je naar een ander programma gaat. Er
   staan drie standaardreeksen voor HiX klaar, die je zelf aanzet, en je kunt
-  zelf reeksen maken.
+  zelf reeksen maken. Met Herstellen zet je de standaardreeksen terug.
   
 ### 2.5 — Vorige stabiele release
 - Snelkiesnummers en sms-standaardteksten staan nu, net als de Belactie,

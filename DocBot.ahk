@@ -1009,6 +1009,7 @@ BuildMainGui() {
     AddFlatButton("toetsreeksen", 252, 596, 140, 36, Chr(0xE710) "  Nieuw", NewKeySequence, false)
     AddFlatButton("toetsreeksen", 402, 596, 140, 36, Chr(0xE70F) "  Wijzig", EditSelectedKeySequence, false)
     AddFlatButton("toetsreeksen", 552, 596, 140, 36, Chr(0xE74D) "  Verwijder", DeleteSelectedKeySequence, false)
+    AddFlatButton("toetsreeksen", 702, 596, 140, 36, Chr(0xE777) "  Herstellen", RestoreDefaultKeySequences, false)
 
     MarkDegradedGateEnd("toetsreeksen", "hide-until-loader:Toetsreeksen")
 
@@ -1222,7 +1223,8 @@ BuildMainGui() {
         "bijvoorbeeld Shift+Esc, Pijl omlaag, Alt+V en Alt+Q. Dat scheelt werk als je "
         "dezelfde handelingen steeds herhaalt."
         "`r`n`r`nOpen Toetsreeksen in DocBot. Daar staan al drie standaardreeksen voor HiX; "
-        "die staan nog uit. Zet een reeks aan met Wijzig en vink Actief aan. Met Nieuw maak je een eigen reeks. Geef de reeks een naam, kies een sneltoets met Ctrl "
+        "die staan nog uit. Zet een reeks aan met Wijzig en vink Actief aan. Met Herstellen zet je de drie standaardreeksen terug; "
+        "eigen reeksen gaan dan verloren. Met Nieuw maak je een eigen reeks. Geef de reeks een naam, kies een sneltoets met Ctrl "
         "of Alt (bijvoorbeeld Alt+Shift+V) en kies de applicatie waarin de reeks werkt. "
         "Zet elke stap op een eigen regel; Wacht 500 voegt een pauze van 500 ms toe."
         "`r`n`r`nDe sneltoets werkt alleen als die applicatie het actieve venster is. "
@@ -1230,7 +1232,7 @@ BuildMainGui() {
         "andere applicatie actief, dan stopt DocBot de reeks."
         "`r`n`r`nDocBot weet niet wat de toetsen in de applicatie doen. Controleer dat "
         "zelf voordat je een reeks gaat gebruiken.",
-        ["Toetsreeksen", "Wijzig", "Nieuw", "Wacht 500", "alleen", "stopt DocBot de reeks", "DocBot weet niet wat de toetsen in de applicatie doen"],
+        ["Toetsreeksen", "Wijzig", "Herstellen", "Nieuw", "Wacht 500", "alleen", "stopt DocBot de reeks", "DocBot weet niet wat de toetsen in de applicatie doen"],
         Map("Toetsreeksen", "toetsreeksen")
     )
     RefreshHelpAccordion()
@@ -11935,6 +11937,36 @@ DeleteSelectedKeySequence(*) {
 
     KeySequences.RemoveAt(index)
     SaveKeySequences()
+    ReloadKeySequenceHotkeys()
+    RefreshKeySequenceList()
+}
+
+; Herstellen: alle toetsreeksen vervangen door de drie standaardreeksen
+; (DefaultKeySequences(), dus op ChipSoft.HiX.exe en uitgeschakeld). Eigen
+; reeksen en wijzigingen gaan verloren; de vorige versie blijft wel als
+; toetsreeksen.json.bak bewaard.
+RestoreDefaultKeySequences(*) {
+    global KeySequences
+
+    if !IsStorageLoaderReady("Toetsreeksen") {
+        MsgBox("De toetsreeksen zijn nog niet geladen. Probeer het zo opnieuw.", "DocBot", "Iconi")
+        return
+    }
+    if MsgBox(
+        "Alle toetsreeksen verwijderen en de drie standaardreeksen terugzetten?`n`n"
+        "Eigen reeksen en wijzigingen gaan verloren. De standaardreeksen staan daarna uit.",
+        "DocBot",
+        "YesNo Icon! Default2"
+    ) != "Yes"
+        return
+
+    previous := KeySequences
+    KeySequences := DefaultKeySequences()
+    if !SaveKeySequences() {
+        KeySequences := previous
+        return
+    }
+    DebugLog("i", "Toetsreeksen", "Standaardreeksen hersteld.")
     ReloadKeySequenceHotkeys()
     RefreshKeySequenceList()
 }
