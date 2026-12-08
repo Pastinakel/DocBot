@@ -11553,7 +11553,7 @@ GetKeySequenceItemProblem(item) {
 DefaultKeySequences() {
     defaults := [
         ["standaard-volgende-stuk", "Volgende stuk beoordelen", "!+v", ["Shift+Esc", "Pijl omlaag", "Alt+V", "Alt+Q"]],
-        ["standaard-vorige-stuk", "Vorige stuk", "!+c", ["Shift+Esc", "Pijl omhoog", "Alt+V", "Alt+Q"]],
+        ["standaard-vorige-stuk", "Vorige stuk beoordelen", "!+c", ["Shift+Esc", "Pijl omhoog", "Alt+V", "Alt+Q"]],
         ["standaard-voorblad-naslag", "Voorblad en Naslag openen", "!+o", ["Alt+V", "Wacht 100", "Alt+Q"]]
     ]
     items := []
