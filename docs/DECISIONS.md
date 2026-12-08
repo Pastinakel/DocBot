@@ -4283,7 +4283,7 @@ approval or sign-off step is automated.
   after reviewing the mockup; they may be added later). Instead three
   defaults are written once on first run (`DefaultKeySequences()`):
   "Volgende stuk beoordelen" (Alt+Shift+V: Shift+Esc, Down, Alt+V, Alt+Q),
-  "Vorige stuk" (Alt+Shift+C: Shift+Esc, Up, Alt+V, Alt+Q) and
+  "Vorige stuk beoordelen" (Alt+Shift+C: Shift+Esc, Up, Alt+V, Alt+Q) and
   "Voorblad en Naslag openen" (Alt+Shift+O: Alt+V, wait 100 ms, Alt+Q). They
   are set to `ChipSoft.HiX.exe` but disabled (status "Uit"), so no hotkey
   is registered until the user switches a sequence on via Wijzig (project

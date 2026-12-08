@@ -248,7 +248,7 @@ Pijl omlaag, Alt+V, Alt+Q, stuk lezen, en weer opnieuw.
 
 - Beheer toetsreeksen op de pagina **Toetsreeksen**. Bij de eerste start
   staan daar drie standaardreeksen voor HiX: **Volgende stuk beoordelen**
-  (Alt+Shift+V), **Vorige stuk** (Alt+Shift+C) en **Voorblad en Naslag
+  (Alt+Shift+V), **Vorige stuk beoordelen** (Alt+Shift+C) en **Voorblad en Naslag
   openen** (Alt+Shift+O: Alt+V, 100 ms wachten, Alt+Q). Ze staan al op de
   HiX-applicatie (`ChipSoft.HiX.exe`), maar staan uit; zet een reeks aan met
   **Wijzig** en vink **Actief** aan.
