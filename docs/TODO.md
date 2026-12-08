@@ -13,6 +13,48 @@ _Last updated: 2026-10-01 (ninth update, closed the explicit-unlink investigatio
 
 ---
 
+## P1 — Telephony shows "Geen / Geen" after startup until a manual refresh (2.5 RC, fixed on `claude/telefonie-event-log`)
+
+Reported 2026-11-13 while testing the 2.5 release candidate (log taken from a
+`2.5-dev-7` build with identical telephony code). With a persisted session
+cookie (D-068) the link itself survives a restart, but after startup the
+Overzicht card shows no extension and no koppelnummer, and the sidebar says
+"Niet gekoppeld", until the user clicks Verversen.
+
+Findings from the standard log:
+
+- The poll chain does not stop (no `StopEventLoop`): `GetEvent.xml` keeps
+  returning roughly every 5 seconds, so the "chain stopped at startup"
+  hypothesis is ruled out.
+- The first `GetEvent.xml` is sent and answered before the `AllocNumber.xml`
+  response arrives; the second poll returns after ~1.2 s, likely a real
+  event, yet the display stays empty.
+- The `AllocNumber.xml` response is processed three times (duplicate
+  `onreadystatechange` firing, which the poller already guards against via
+  `IPTPollInFlight`, but `IPT_RegisterResponse()` does not). Harmless noise.
+
+### Next step
+
+- [x] Standard-log diagnostics on `claude/telefonie-event-log`: every
+  non-keep-alive event is logged as `Telefonie-event` with its name, message
+  length, digit-run lengths, whether the extension (4 digits) and koppelnummer
+  (7 digits) patterns matched, and the resulting state, without message text.
+- [x] Re-tested with `2.5-telefonie-event-log.1`: the two real events right
+  after startup (227 and 91 characters) arrive with status 200, but
+  `responseXML` has no document element, so they are silently dropped;
+  later keep-alives parse fine. Not an ordering problem and not the number
+  pattern: the events never reach `ParsePhoneNumbersFromMessage()`.
+  Likely related to the `Msxml2.ServerXMLHTTP.6.0` switch (D-067), whose
+  `responseXML` depends on the response `Content-Type` and encoding.
+- [x] Fix in `2.5-telefonie-event-log.2`: `GetIPTEventRoot()` falls back to
+  parsing `ResponseText` with `Msxml2.DOMDocument.6.0`, and retries without
+  the XML declaration; the standard log records `Content-Type`,
+  `Content-Encoding` and the MSXML parse error when that is needed.
+- [x] Windows validation (2026-11-13, production telephony server): the
+  number is visible right after startup, without Verversen.
+
+---
+
 ## P0 — Autostart race: user-data storage not yet available at DocBot startup (shipped in stable DocBot 2.4)
 
 Filed 2026-08-28 from a user-supplied standard log
@@ -787,7 +829,7 @@ yet run on Windows. Check before merging to `develop`:
 
 ---
 
-## P1 — Telephony COM-request hang: timeout attempt reverted, cookie-propagation fix still needed (open)
+## P1 — Telephony COM-request hang: fixed in the 2.5 release candidate, awaiting field evidence
 
 Filed 2026-09-10 from a standard log with two same-pattern incidents (09:48
 and 10:10) from a user who had already reported a separate clipboard-copy
@@ -813,8 +855,20 @@ reverted (`claude/ipt-comobject-timeouts`). What remains active: `try`/
 useful, kept regardless of the timeout outcome.
 
 The original hang risk (`.Send()` blocking indefinitely with no timeout,
-on `IPT_register()`/`IPT_poller()`/`IPT_callNumber()`) is therefore
-**still open and unresolved** — this item is not close to done.
+on `IPT_register()`/`IPT_poller()`/`IPT_callNumber()`) was therefore
+still open at that point.
+
+**Status update 2026-12-07:** the update above is historical. The
+`Msxml2.ServerXMLHTTP.6.0` switch was re-applied together with cookie
+propagation (D-067), the persisted session cookie (D-068), the WinInet-style
+default headers (D-069) and, during the 2.5 RC, a `ResponseText` fallback
+for events whose `responseXML` stays empty (`GetIPTEventRoot()`, PR #97).
+All requests now have bounded timeouts (`ApplyIPTTimeouts()`). This
+combination ships in `release/2.5-rc` (`2.5-rc.3`) and has been used on
+Windows against the production telephony server throughout RC testing.
+What remains is field evidence that the original hangs no longer occur
+(they leave no trace in `debug.log` while happening) and the decision on
+`claude/klembord-hang-fix` below.
 
 - [x] Add response-header logging so the real server's headers are
   actually visible before guessing at cookie propagation: none of
@@ -893,21 +947,26 @@ on `IPT_register()`/`IPT_poller()`/`IPT_callNumber()`) is therefore
   `try`/`catch`. Deliberately scoped to the poller only — see
   `docs/DECISIONS.md` D-067, "Third crash: duplicate `onreadystatechange`
   firing raced two overlapping polls".
-- [ ] Validate this combination (`Msxml2.ServerXMLHTTP.6.0` + cookie
+- [x] Validate this combination (`Msxml2.ServerXMLHTTP.6.0` + cookie
   propagation + `SetTimeouts()` + the `IPTPollInFlight`/`Critical`/outer-
   `try`/`catch` concurrency fix) on a real Windows machine against the
   real internal telephony server, exactly as thoroughly as every earlier
   attempt should have been — registering, event-polling, dialing, and SMS
   must all keep working, a koppelnummer must still appear, and polling
   should now run indefinitely (several minutes at least) without a repeat
-  of the duplicate-response/crash pattern above.
-- [ ] Confirm the long-poll's receive timeout (`PollTimeoutsMs`,
+  of the duplicate-response/crash pattern above. Done during 2.5 RC
+  testing on the production server: registering, polling, dialing and SMS
+  work, and polling runs for hours without the crash pattern.
+- [x] Confirm the long-poll's receive timeout (`PollTimeoutsMs`,
   120000ms) does not get cut short during normal, legitimately quiet
   periods — watch for unexpected `Send() mislukt`/reconnect churn in the
   standard log during idle stretches. Adjust the value if the real
   server's long-poll behavior needs more room; it was chosen without
-  detailed knowledge of that behavior.
-- [ ] Get a build with the working fix to the reporting user (or another
+  detailed knowledge of that behavior. Done: the production server
+  answers every `GetEvent.xml` within about 5 seconds (a `NULL`
+  keep-alive when idle, seen in the 2.5 RC logs), so the 120000 ms
+  timeout is never approached during quiet periods.
+- [ ] After the 2.5 release: get the fix to the reporting user (or another
   affected user) for field use — the original hangs leave no trace in
   `debug.log` while happening, so only continued/absent reports over time
   can confirm or refute it.
@@ -949,7 +1008,7 @@ on `IPT_register()`/`IPT_poller()`/`IPT_callNumber()`) is therefore
   update this item to done. If refuted: re-open the investigation in
   D-067 rather than layering a third theory on top without retiring this
   one.
-- [ ] Follow-on regression after the D-068 merge (`2.5-dev.2`): the
+- [x] Follow-on regression after the D-068 merge (`2.5-dev.2`): the
   persisted link was restored correctly, but server-side recognition of it
   was visibly slower/less reliable than the stable build's (delayed
   koppelnummer confirmation, no immediate link display after a restart).
@@ -2313,7 +2372,7 @@ as backlog, not urgent.
 
 ---
 
-## P3 — Shorten the 2.4.1/2.4.2 README changelog entries before release
+## P3 — Shorten the 2.4.1/2.4.2 README changelog entries before release (done)
 
 Filed by the project owner (2026-09-11). The `hotfix/2.4.1-mvg-typo` and
 `hotfix/2.4.2-mvg-typo-prefix` branches (the "mvg" default-hotstring typo
@@ -2328,12 +2387,12 @@ full story of why the first attempt missed.
 
 ### Scope
 
-- [ ] Before finalizing whichever stable version actually ships this fix,
+- [x] Before finalizing whichever stable version actually ships this fix,
   collapse the 2.4.1 and 2.4.2 entries into a single short item describing
   only the user-visible outcome: the "mvg" default hotstring's text is
   corrected automatically; any hotstring the user has already customized —
   including a self-made fix of the same typo — is left untouched.
-- [ ] Keep the full narrative (why 2.4.1 didn't work, the prefix-match
+- [x] Keep the full narrative (why 2.4.1 didn't work, the prefix-match
   design) in `docs/MIGRATIONS.md` and the commit history, not in
   `README.md`.
 

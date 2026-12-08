@@ -547,13 +547,15 @@ risicoanalyse.
 Changelog
 ---------
 
-### 2.5 — In ontwikkeling
+### 2.6 — In ontwikkeling
 - Nieuw: toetsreeksen. Met één sneltoets, bijvoorbeeld Alt+Shift+V, speelt
   DocBot een vaste reeks toetsen af, zoals Shift+Esc, Pijl omlaag, Alt+V en
   Alt+Q. Dat scheelt veel herhaald werk, bijvoorbeeld bij het voorbereiden
   van stukken. Je kiest per reeks zelf de applicatie; daarbuiten doet de
   sneltoets niets, en DocBot stopt als je naar een ander programma gaat. Er
   staan drie standaardreeksen voor HiX klaar en je kunt zelf reeksen maken.
+  
+### 2.5 — Vorige stabiele release
 - Snelkiesnummers en sms-standaardteksten staan nu, net als de Belactie,
   in het Windows-register in plaats van op OneDrive. Bij een
   OneDrive-storing werken bellen, snelkiesnummers en sms met
@@ -593,24 +595,22 @@ Changelog
   minutenlang vastlopen zonder foutmelding, doordat een aanvraag naar de
   telefonieserver geen tijdslimiet had. Zulke aanvragen krijgen nu een
   tijdslimiet: bij een trage of onbereikbare server toont DocBot een
-  foutmelding in plaats van vast te lopen (`docs/DECISIONS.md` D-067).
+  foutmelding in plaats van vast te lopen.
 - Een telefoonkoppeling ging verloren zodra DocBot werd herstart, crashte
   of de Windows-sessie opnieuw startte. DocBot bewaart de koppeling nu op
   een manier die dit overleeft: bellen naar het weergegeven koppelnummer
-  is daarna niet meer nodig (`docs/DECISIONS.md` D-068).
+  is daarna niet meer nodig.
 - Na het herstellen van een telefoonkoppeling herkende de telefonieserver
   deze soms merkbaar trager dan voorheen: pas na een handmatige verversing
   kwam de bevestiging in beeld. DocBot stuurt nu dezelfde technische
   verzoekgegevens mee die de server altijd al van een Windows-pc
-  verwachtte, waardoor een bestaande koppeling weer meteen wordt herkend
-  (`docs/DECISIONS.md` D-069).
+  verwachtte, waardoor een bestaande koppeling weer meteen wordt herkend.
 
-### 2.4.2 — Huidige stabiele release
-- Spelfout in de standaard-hotstring "mvg" te gecorrigeerd.
-
-### 2.4.1 — Vorige stabiele release
-- Bevatte een eerste, niet-effectieve poging om de spelfout in de
-  standaard-hotstring "mvg" te corrigeren (zie 2.4.2 hierboven).
+### 2.4.2 — Vorige stabiele release
+- De tekst van de standaard-hotstring "mvg" bevatte een spelfout en wordt
+  nu automatisch gecorrigeerd. Heb je deze hotstring zelf aangepast, ook
+  als je de spelfout zelf al had verbeterd, dan blijft jouw versie
+  ongewijzigd. Versie 2.4.1 bevatte een eerste, onvolledige correctie.
 
 ### 2.4 — Vorige stabiele release
 - De sidebar toont niet langer de titel "DocBot" en de ondertitel

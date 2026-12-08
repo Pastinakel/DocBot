@@ -46,15 +46,27 @@ Windows.
 
 ## 3. Branch and release status at handover
 
-Repository state checked on 2026-09-04, but `release/2.4-rc`
-is released aslready:
+Repository state checked on 2026-12-07: DocBot 2.5 is released.
 
-- `main` is the production line and represents stable **DocBot 2.4**, merged
-  from `release/2.4-rc` via PR #70 and tagged `v2.4` on the stable release
-  commit. No further work is expected on `main` outside an explicitly
-  requested hotfix. Verify the exact merge commit and tag against `git log`/
-  `git tag` before citing it elsewhere — this section does not repeat that
-  hash so it cannot go stale if it is ever re-derived (e.g. after a hotfix).
+- `release/2.5-rc` holds stable **DocBot 2.5**: `AppVersion = 2.5` in
+  release commit `9d9b355`, tagged with the annotated tag `v2.5`. It goes to
+  `main` via PR #101 (merge commit, not squash/rebase). Until that PR is
+  merged, `main` still holds 2.4.2. The full 2.5 feature/fix set is the
+  README `### 2.5 — Huidige stabiele release` changelog section. RC fixes:
+  telephony events parsed from `ResponseText` when `responseXML` is empty
+  (PR #97), phone-action dialogs no longer raise the main window (D-080,
+  PR #98), changelog finalized (PR #100).
+- `develop` gets the release back via `claude/2.5-terug-naar-develop`
+  (branch-local `AppVersion = 2.6-terug.1`); after that merge `develop`
+  starts the 2.6 development line at `AppVersion = 2.6-dev.1`. `CLAUDE.md`/
+  `AGENTS.md` describe the 2.6 cycle. Verify against `global AppVersion` in
+  `DocBot.ahk` before relying on this snapshot.
+- A 2.5 build uses the stable profile (`Documenten\DocBot`,
+  `HKCU\Software\DocBot`); its first start migrates real user data to the
+  registry. That migration was validated in the RC on the test profile.
+- `release/2.5-rc` can be deleted once PR #101 and the develop PR are
+  merged.
+
 - `release/2.4-rc` is the historical release branch for 2.4; expect it to be
   deleted after merging, no further work on it. The full 2.4 feature/fix set
   is recorded in the README `### 2.4 — Huidige stabiele release` changelog
