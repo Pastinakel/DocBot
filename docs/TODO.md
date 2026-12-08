@@ -828,6 +828,20 @@ yet run on Windows. Check before merging to `develop`:
       fires only in HiX.
 - [ ] Alt+Shift+O (Voorblad en Naslag openen) waits 100 ms between Alt+V and
       Alt+Q.
+- [ ] Herstellen asks for confirmation, then replaces all sequences with the
+      three defaults (status "Uit") and keeps `toetsreeksen.json.bak`.
+
+---
+
+## P2 — Key-sequence help text overlaps the "Probleem melden" button (open)
+
+Reported by the project owner on Windows (2026-12-08): the Toetsreeksen
+section on the Help page is long enough that its text runs over the
+"Probleem melden" button. Not fixed yet (owner: log as a todo only).
+
+- [ ] Shorten the Toetsreeksen help text or adjust the Help page layout so
+      the text ends above the button.
+- [ ] Check on Windows that no other help section overlaps the button.
 
 ---
 
