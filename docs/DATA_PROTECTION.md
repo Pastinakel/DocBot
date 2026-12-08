@@ -438,7 +438,10 @@ toetsen af in één, door de medewerker gekozen applicatie
   hulpvensters over te slaan en worden niet bewaard of gelogd.
 - Het standaardlog vermeldt per afgespeelde reeks alleen de interne ID, de
   programmanaam en het aantal stappen, en waarom een reeks eventueel werd
-  gestopt of overgeslagen. Namen van reeksen en toetsstappen worden niet
+  gestopt of overgeslagen. Wordt een sneltoets ingedrukt terwijl een ander
+  programma actief is, dan vermeldt het log de sneltoets en de
+  programmanaam van dat actieve programma (hoogstens één regel per
+  seconde), nooit de venstertitel. Namen van reeksen en toetsstappen worden niet
   gelogd.
 - Telemetrie verandert niet: toetsreeksen worden niet geteld of verzonden.
 

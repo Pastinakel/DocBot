@@ -4301,7 +4301,11 @@ approval or sign-off step is automated.
 - Storage in `toetsreeksen.json` in the OneDrive user folder with its own
   storage loader, not in the registry (see `docs/ARCHITECTURE.md` §9b).
 - No telemetry for key sequences. The standard log records only the item ID,
-  the process name, the number of steps and why a sequence stopped.
+  the process name, the number of steps and why a sequence stopped or was
+  skipped. When a hotkey is pressed while another program is active, it logs
+  the hotkey and that program's process name (at most once per second,
+  never a window title), to diagnose hotkeys that seem to do nothing
+  (added 2026-12-08 after the first HiX test).
 
 **Reasoning**
 

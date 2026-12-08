@@ -11734,8 +11734,27 @@ GetKeySequenceWindowCriterion(process) {
     return KeySequenceWindowCriteria[key]
 }
 
-KeySequenceWindowIsActive(process, *) {
-    return WinActive("ahk_exe " process) ? true : false
+; AutoHotkey roept deze controle aan zodra de sneltoets wordt ingedrukt.
+; Is de gekozen applicatie niet actief, dan logt DocBot welk programma wel
+; actief was (alleen de programmanaam, nooit de venstertitel), zodat te zien
+; is waarom een sneltoets niets deed. Hoogstens één regel per seconde.
+KeySequenceWindowIsActive(process, thisHotkey := "", *) {
+    static lastLogTick := 0
+
+    if WinActive("ahk_exe " process)
+        return true
+
+    if A_TickCount - lastLogTick >= 1000 {
+        lastLogTick := A_TickCount
+        try {
+            activeProcess := "onbekend"
+            try activeProcess := StrLower(WinGetProcessName("A"))
+            DebugLog("!", "Toetsreeks", Format(
+                "Sneltoets {1} ingedrukt, maar niet doorgegeven: actief programma is {2}, niet {3}.",
+                FormatKeySequenceHotkey(thisHotkey), activeProcess, process))
+        }
+    }
+    return false
 }
 
 ; Zet alle eerder geregistreerde sneltoetsen uit en registreert de actieve,
@@ -11813,8 +11832,10 @@ RunKeySequenceHotkey(itemId, *) {
     global KeySequences, KeySequenceRunning
 
     ; Eén reeks tegelijk: een tweede druk tijdens het afspelen doet niets.
-    if KeySequenceRunning
+    if KeySequenceRunning {
+        DebugLog("!", "Toetsreeks", "Genegeerd (" itemId "): er loopt al een reeks.")
         return
+    }
 
     index := FindKeySequenceIndexById(itemId)
     if !index
@@ -11830,13 +11851,16 @@ RunKeySequenceHotkey(itemId, *) {
     KeySequenceRunning := true
     try {
         if !WaitForKeySequenceModifierRelease() {
+            DebugLog("!", "Toetsreeks", "Niet gestart (" itemId "): sneltoets niet binnen 2 seconden losgelaten.")
             ShowNotification("Toetsreeks '" item["Name"] "' niet gestart: laat de sneltoets los.", 4000, "warning")
             return
         }
 
         process := item["AppProcess"]
-        if !WinActive("ahk_exe " process)
+        if !WinActive("ahk_exe " process) {
+            DebugLog("!", "Toetsreeks", "Niet gestart (" itemId "): " process " was na het loslaten niet meer actief.")
             return
+        }
 
         DebugLog("→", "Toetsreeks", Format("Start {1} in {2} ({3} stappen).", itemId, process, steps.Length))
         for stepIndex, step in steps {
