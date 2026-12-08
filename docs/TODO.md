@@ -806,7 +806,7 @@ At minimum, validate the following on the managed Windows environment and, where
 
 ## P1 — Validate key sequences on Windows (D-081, open)
 
-Implemented on `claude/project-thread-pihej2` (`2.5-toetsreeksen.2`), not
+Implemented on `claude/project-thread-pihej2` (`2.5-toetsreeksen.2`, after merging `develop`: `2.6-dev.2`), not
 yet run on Windows. Check before merging to `develop`:
 
 - [ ] `/Validate` and `--selftest` pass (new key-sequence self-tests).

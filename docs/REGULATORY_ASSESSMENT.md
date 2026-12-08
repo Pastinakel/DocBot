@@ -182,7 +182,7 @@ tekst uit in het actieve venster.
 
 ### 5.2b Toetsreeksen
 
-Sinds 2.5 kan een gebruiker een toetsreeks instellen: een sneltoets
+Sinds 2.6 kan een gebruiker een toetsreeks instellen: een sneltoets
 (minstens Ctrl of Alt), de programmanaam van één applicatie en een vaste
 reeks toetsen, bijvoorbeeld Shift+Esc, Pijl omlaag, Alt+V, Alt+Q om in een
 dossierapplicatie naar het volgende stuk te gaan en panelen te openen.

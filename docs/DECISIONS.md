@@ -4259,7 +4259,7 @@ speed dials, SMS default texts and call action.
 
 **Status:** Provisional. Requested by the project owner on 2026-12-02 and
 implemented on `claude/project-thread-pihej2`
-(`AppVersion 2.5-toetsreeksen.2`). Not yet functionally validated on
+(`AppVersion 2.5-toetsreeksen.2`; `2.6-dev.2` after `develop` was merged in). Not yet functionally validated on
 Windows (D-037). Numbered D-081 because `release/2.5-rc` already uses D-080.
 
 **Background**
