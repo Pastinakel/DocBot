@@ -187,8 +187,9 @@ Sinds 2.6 kan een gebruiker een toetsreeks instellen: een sneltoets
 reeks toetsen, bijvoorbeeld Shift+Esc, Pijl omlaag, Alt+V, Alt+Q om in een
 dossierapplicatie naar het volgende stuk te gaan en panelen te openen.
 DocBot levert bij de eerste start drie standaardreeksen voor HiX mee
-(volgende stuk, vorige stuk, Voorblad en Naslag openen), zonder applicatie:
-die kiest de gebruiker zelf voordat de sneltoets werkt
+(volgende stuk, vorige stuk, Voorblad en Naslag openen), ingesteld op
+`ChipSoft.HiX.exe` maar uitgeschakeld: de gebruiker zet een reeks zelf aan
+voordat de sneltoets werkt
 (`docs/DECISIONS.md` D-081).
 
 DocBot speelt de reeks alleen af nadat de gebruiker de sneltoets heeft

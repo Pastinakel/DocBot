@@ -4285,9 +4285,9 @@ approval or sign-off step is automated.
   "Volgende stuk beoordelen" (Alt+Shift+V: Shift+Esc, Down, Alt+V, Alt+Q),
   "Vorige stuk" (Alt+Shift+C: Shift+Esc, Up, Alt+V, Alt+Q) and
   "Voorblad en Naslag openen" (Alt+Shift+O: Alt+V, wait 100 ms, Alt+Q). They
-  have no application, because HiX's process name differs per workplace;
-  until the user picks one their status is "Geen applicatie" and the hotkey
-  is not registered. A deleted default does not come back.
+  are set to `ChipSoft.HiX.exe` but disabled (status "Uit"), so no hotkey
+  is registered until the user switches a sequence on via Wijzig (project
+  owner, 2026-12-08; earlier they had no application at all). A deleted default does not come back.
 - Steps are human-readable lines (`Shift+Esc`, `Pijl omlaag`, `Alt+V`,
   `Wacht 500`), Dutch and English key names, `+` or `-` as separator, stored
   in one canonical display form and translated to `Send` syntax at run time.
@@ -4308,8 +4308,8 @@ approval or sign-off step is automated.
   qualification is unchanged (`docs/REGULATORY_ASSESSMENT.md` §5.2b/§7).
 - Binding to one process and stopping on a window change limits the main
   risk: blind keys landing in the wrong application.
-- Defaults without an application keep the first run safe: no hotkey is
-  active until the user has chosen where it applies.
+- Disabled defaults keep the first run safe: no hotkey is active until the
+  user has switched a sequence on.
 
 **Consequences**
 

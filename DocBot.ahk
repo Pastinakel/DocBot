@@ -1222,7 +1222,7 @@ BuildMainGui() {
         "bijvoorbeeld Shift+Esc, Pijl omlaag, Alt+V en Alt+Q. Dat scheelt werk als je "
         "dezelfde handelingen steeds herhaalt."
         "`r`n`r`nOpen Toetsreeksen in DocBot. Daar staan al drie standaardreeksen voor HiX; "
-        "kies daarvoor eerst met Wijzig de applicatie. Met Nieuw maak je een eigen reeks. Geef de reeks een naam, kies een sneltoets met Ctrl "
+        "die staan nog uit. Zet een reeks aan met Wijzig en vink Actief aan. Met Nieuw maak je een eigen reeks. Geef de reeks een naam, kies een sneltoets met Ctrl "
         "of Alt (bijvoorbeeld Alt+Shift+V) en kies de applicatie waarin de reeks werkt. "
         "Zet elke stap op een eigen regel; Wacht 500 voegt een pauze van 500 ms toe."
         "`r`n`r`nDe sneltoets werkt alleen als die applicatie het actieve venster is. "
@@ -11545,11 +11545,11 @@ GetKeySequenceItemProblem(item) {
     return ""
 }
 
-; De standaardreeksen voor HiX (D-081). Zonder applicatie: de programmanaam
-; van HiX verschilt per werkplek, dus de gebruiker kiest die eerst met
-; Wijzig; tot dan heeft de reeks de status "Geen applicatie" en is de
-; sneltoets niet actief. Alleen toegevoegd zolang toetsreeksen.json nog niet
-; bestaat (eerste start); een verwijderde standaardreeks komt niet terug.
+; De standaardreeksen voor HiX (D-081). Ze staan op ChipSoft.HiX.exe maar
+; zijn uitgeschakeld (status "Uit"): de gebruiker zet een reeks zelf aan met
+; Wijzig, zodat er bij de eerste start geen sneltoets actief is. Alleen
+; toegevoegd zolang toetsreeksen.json nog niet bestaat (eerste start); een
+; verwijderde standaardreeks komt niet terug.
 DefaultKeySequences() {
     defaults := [
         ["standaard-volgende-stuk", "Volgende stuk beoordelen", "!+v", ["Shift+Esc", "Pijl omlaag", "Alt+V", "Alt+Q"]],
@@ -11561,9 +11561,9 @@ DefaultKeySequences() {
         items.Push(NormalizeKeySequenceItem(Map(
             "Id", entry[1],
             "Name", entry[2],
-            "Enabled", true,
+            "Enabled", false,
             "Hotkey", entry[3],
-            "AppProcess", "",
+            "AppProcess", "ChipSoft.HiX.exe",
             "Steps", entry[4],
             "StepDelayMs", KeySequenceDefaultStepDelayMs(),
             "Origin", "default"

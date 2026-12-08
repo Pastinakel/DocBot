@@ -820,10 +820,12 @@ yet run on Windows. Check before merging to `develop`:
       behaviour there).
 - [ ] Switching to another application mid-sequence stops it with a
       notification.
-- [ ] HiX's real process name, and whether HiX runs locally or through a
-      remote-app client in production (D-081 consequence).
-- [ ] First run creates the three HiX defaults with status "Geen applicatie";
-      after choosing HiX via Wijzig they become Actief.
+- [ ] HiX's process name is `ChipSoft.HiX.exe` (project owner); check
+      whether HiX runs locally or through a remote-app client in production
+      (D-081 consequence).
+- [ ] First run creates the three HiX defaults on `ChipSoft.HiX.exe` with
+      status "Uit"; after switching one on via Wijzig it becomes Actief and
+      fires only in HiX.
 - [ ] Alt+Shift+O (Voorblad en Naslag openen) waits 100 ms between Alt+V and
       Alt+Q.
 

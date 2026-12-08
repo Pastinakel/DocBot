@@ -170,8 +170,8 @@ Requirements for the SMS path:
   application, must wait for the hotkey's modifiers to be released, and must
   stop when another application becomes active.
 - Hotkeys need Ctrl, Alt or Win, so normal typing is never blocked.
-- Three default sequences for HiX are written once on first run, without an
-  application (the user picks it); they only open screens/panels and never
+- Three default sequences for HiX are written once on first run, set to
+  `ChipSoft.HiX.exe` but switched off (the user switches them on); they only open screens/panels and never
   approve, sign or send anything. Packages of predefined sequences were
   dropped for now (project owner, 2026-12-07) and may come later. Adding one that does is a regulatory reassessment
   trigger (`docs/REGULATORY_ASSESSMENT.md` §5.2b).

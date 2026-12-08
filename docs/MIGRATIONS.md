@@ -192,8 +192,8 @@ today.
 Steps, StepDelayMs, Origin}]}`. Functional key: `Id` (a duplicate `Id` is
 replaced by a fresh one on load). No version-gated migration exists yet;
 on first run (no file yet) the three `DefaultKeySequences()` are written
-once. They have no `AppProcess` (status `Geen applicatie` until the user
-picks HiX's process name). Because they are only added when the file does
+once. They have `AppProcess` `chipsoft.hix.exe` and `Enabled` false
+(status `Uit` until the user switches them on). Because they are only added when the file does
 not exist, a deleted default never comes back.
 
 `NormalizeKeySequenceItem()` fills absent fields (`Enabled` → `true`,

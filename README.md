@@ -249,8 +249,9 @@ Pijl omlaag, Alt+V, Alt+Q, stuk lezen, en weer opnieuw.
 - Beheer toetsreeksen op de pagina **Toetsreeksen**. Bij de eerste start
   staan daar drie standaardreeksen voor HiX: **Volgende stuk beoordelen**
   (Alt+Shift+V), **Vorige stuk** (Alt+Shift+C) en **Voorblad en Naslag
-  openen** (Alt+Shift+O: Alt+V, 100 ms wachten, Alt+Q). Kies daarvoor eerst
-  met **Wijzig** de HiX-applicatie; tot dan staan ze op "Geen applicatie".
+  openen** (Alt+Shift+O: Alt+V, 100 ms wachten, Alt+Q). Ze staan al op de
+  HiX-applicatie (`ChipSoft.HiX.exe`), maar staan uit; zet een reeks aan met
+  **Wijzig** en vink **Actief** aan.
   Met **Nieuw** maak je er zelf een.
 - Per reeks kies je een naam, een sneltoets met minstens Ctrl of Alt
   (bijvoorbeeld Alt+Shift+V), de applicatie waarin de reeks werkt en de
@@ -553,7 +554,8 @@ Changelog
   Alt+Q. Dat scheelt veel herhaald werk, bijvoorbeeld bij het voorbereiden
   van stukken. Je kiest per reeks zelf de applicatie; daarbuiten doet de
   sneltoets niets, en DocBot stopt als je naar een ander programma gaat. Er
-  staan drie standaardreeksen voor HiX klaar en je kunt zelf reeksen maken.
+  staan drie standaardreeksen voor HiX klaar, die je zelf aanzet, en je kunt
+  zelf reeksen maken.
   
 ### 2.5 — Vorige stabiele release
 - Snelkiesnummers en sms-standaardteksten staan nu, net als de Belactie,

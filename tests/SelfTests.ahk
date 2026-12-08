@@ -695,7 +695,8 @@ TestDefaultKeySequences(results) {
         AssertEqual(results, "Standaardreeks '" item["Name"] "' heeft een geldige sneltoets", ValidateKeySequenceHotkey(item["Hotkey"]), "")
         AssertTrue(results, "Standaardreeks '" item["Name"] "' heeft een unieke sneltoets", !seenHotkeys.Has(item["Hotkey"]))
         AssertTrue(results, "Standaardreeks '" item["Name"] "' heeft een unieke ID", !seenIds.Has(item["Id"]))
-        AssertEqual(results, "Standaardreeks '" item["Name"] "' wacht op de keuze van de applicatie", item["AppProcess"], "")
+        AssertEqual(results, "Standaardreeks '" item["Name"] "' staat op HiX", item["AppProcess"], "chipsoft.hix.exe")
+        AssertTrue(results, "Standaardreeks '" item["Name"] "' staat standaard uit", !item["Enabled"])
         seenHotkeys[item["Hotkey"]] := true
         seenIds[item["Id"]] := true
     }
