@@ -185,6 +185,25 @@ today.
 
 ---
 
+## Key sequences — `toetsreeksen.json` (D-081)
+
+`KeySequenceSchemaVersion` (currently **1**). Document shape:
+`{schemaVersion, keySequences: [{Id, Name, Enabled, Hotkey, AppProcess,
+Steps, StepDelayMs, Origin}]}`. Functional key: `Id` (a duplicate `Id` is
+replaced by a fresh one on load). No version-gated migration exists yet;
+on first run (no file yet) the three `DefaultKeySequences()` are written
+once. They have no `AppProcess` (status `Geen applicatie` until the user
+picks HiX's process name). Because they are only added when the file does
+not exist, a deleted default never comes back.
+
+`NormalizeKeySequenceItem()` fills absent fields (`Enabled` → `true`,
+`StepDelayMs` → 150, clamped to 0–2000) and rewrites `Hotkey` (`+!V` →
+`!+v`) and `AppProcess` (lower case) into one canonical form. Invalid values
+are kept as they are, so the item shows up as `Ongeldig` and can be fixed,
+instead of being dropped silently.
+
+---
+
 ## Package settings — `package-settings.json`
 
 `PackageSettingsSchemaVersion` (currently **1**). No version-gated migration
@@ -269,7 +288,8 @@ When a change needs a new default or a new required field:
 `tests/README.md`) covers `ReadSchemaVersion()`/`RejectNewerSchemaVersion()`
 directly and the idempotency of `AddMissingDefaultHotstrings()` /
 `AddMissingDefaultSpeedDials()` / `NormalizeHotstringItem()` /
-`FixKnownDefaultHotstringTypos()` / `FixKnownDefaultHotstringPrefixTypos()`.
+`FixKnownDefaultHotstringTypos()` / `FixKnownDefaultHotstringPrefixTypos()`,
+plus the pure key-sequence normalization and the default key sequences (D-081).
 It does not
 exercise file I/O, the `.bak`/temp-file write path, GUI refresh, or the
 bundled-package/package-settings loaders — those still depend on manual and

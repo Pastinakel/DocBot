@@ -804,6 +804,31 @@ At minimum, validate the following on the managed Windows environment and, where
 
 ---
 
+## P1 — Validate key sequences on Windows (D-081, open)
+
+Implemented on `claude/project-thread-pihej2` (`2.5-toetsreeksen.2`, after merging `develop`: `2.6-dev.2`), not
+yet run on Windows. Check before merging to `develop`:
+
+- [ ] `/Validate` and `--selftest` pass (new key-sequence self-tests).
+- [ ] Sidebar shows the new Toetsreeksen page; Afsluiten still fits above the
+      separator.
+- [ ] Add/edit/delete a sequence; the Hotkey control accepts Alt+Shift+V;
+      the application list shows open programs.
+- [ ] In HiX: Alt+Shift+V plays Shift+Esc, Down, Alt+V, Alt+Q correctly, with
+      the default 150 ms pause; no Alt menu flicker after releasing the keys.
+- [ ] The hotkey does nothing in other applications (normal Alt+Shift+V
+      behaviour there).
+- [ ] Switching to another application mid-sequence stops it with a
+      notification.
+- [ ] HiX's real process name, and whether HiX runs locally or through a
+      remote-app client in production (D-081 consequence).
+- [ ] First run creates the three HiX defaults with status "Geen applicatie";
+      after choosing HiX via Wijzig they become Actief.
+- [ ] Alt+Shift+O (Voorblad en Naslag openen) waits 100 ms between Alt+V and
+      Alt+Q.
+
+---
+
 ## P1 — Telephony COM-request hang: fixed in the 2.5 release candidate, awaiting field evidence
 
 Filed 2026-09-10 from a standard log with two same-pattern incidents (09:48

@@ -163,6 +163,20 @@ Requirements for the SMS path:
 - Only one call-action dialog (confirmation, or the cancel/SMS/call choice) may be open at a time. A newer clipboard-detected number always closes a still-open older dialog first — with a short notification — regardless of which action the new number then triggers (a new dialog, an immediate call, or no action). Do not reintroduce stacking dialogs by adding a new outcome path that skips this close step. The one exception: a repeat detection of the exact same number while its own dialog is still open is treated as a duplicate (e.g. Windows Clipboard History re-touching the clipboard) and ignored, instead of closing and reopening an identical dialog.
 - `State["IPT"]["ClipBoardNumber"]` is cleared immediately once the current action is handed off, completed, or cancelled (call placed, SMS started, dialog cancelled/closed, or no action configured) — not left until the next number is detected or the app exits.
 
+### 4.4b Key sequences (D-081)
+
+- A key sequence is a user hotkey that plays fixed key steps in one
+  application the user chose (process name). It must never fire in another
+  application, must wait for the hotkey's modifiers to be released, and must
+  stop when another application becomes active.
+- Hotkeys need Ctrl, Alt or Win, so normal typing is never blocked.
+- Three default sequences for HiX are written once on first run, without an
+  application (the user picks it); they only open screens/panels and never
+  approve, sign or send anything. Packages of predefined sequences were
+  dropped for now (project owner, 2026-12-07) and may come later. Adding one that does is a regulatory reassessment
+  trigger (`docs/REGULATORY_ASSESSMENT.md` §5.2b).
+- Never store or log window titles, and never use the clipboard.
+
 ### 4.5 Help and GUI
 
 - The main GUI uses sidebar navigation and cards.

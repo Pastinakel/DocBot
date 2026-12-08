@@ -147,6 +147,8 @@ Deze bestanden staan niet in de repository:
 - Reservekopie van die telefonie-instellingen (zonder sessiecookie):
   `%MyDocuments%\DocBot\telefonie-backup.json`; zie D-079
 - Pakketstatussen: `%MyDocuments%\DocBot\package-settings.json`
+- Toetsreeksen: `%MyDocuments%\DocBot\toetsreeksen.json`; zie
+  `docs/DECISIONS.md` D-081
 - Snelkiesnummers en SMS-standaardtekst: vroeger `speeddial.json` en
   `sms-default-texts.json` in `%MyDocuments%\DocBot`; worden eenmalig naar
   het register overgezet en daarna verwijderd

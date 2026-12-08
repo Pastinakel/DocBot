@@ -213,6 +213,7 @@ Primary persisted state:
 settings.ini             application settings + telemetry ID/counters
                          (not the call action; see below)
 hotstrings.json          personal hotstrings
+toetsreeksen.json        key sequences (D-081)
 package-settings.json    package enabled/disabled/conflict choices
 speeddial.json           (until migrated) speed-dial entries -> registry
 sms-default-texts.json   (until migrated) SMS default texts -> registry
@@ -366,6 +367,42 @@ Dynamic tokens such as date/time are expanded at execution time, not when saved.
 ### 9.3 Clipboard boundary
 
 Hotstring execution must never copy replacement text through the Windows clipboard. Clipboard ownership is an architectural boundary because the telephony feature continuously watches it for numbers. Reusing it for text expansion introduces races and user-data corruption risks.
+
+## 9b. Key-sequence architecture (D-081)
+
+A key sequence is a user-defined hotkey that plays a fixed list of key
+steps in one chosen application. It is deliberately a separate model from
+hotstrings: a hotkey, not typed text, triggers it, and it is bound to one
+process.
+
+```text
+toetsreeksen.json --(loader "Toetsreeksen")--> KeySequences
+no file yet --DefaultKeySequences()--> three HiX defaults without application, written once
+KeySequences --ReloadKeySequenceHotkeys()--> Hotkey() variants under HotIf(WinActive ahk_exe <process>)
+hotkey press --> RunKeySequenceHotkey(): KeyWait modifiers up -> per step: check process still active -> Send
+```
+
+- Storage: OneDrive user folder, own storage loader `Toetsreeksen`, page
+  gated with `hide-until-loader:Toetsreeksen`. Not the registry: like
+  hotstrings it is user-authored content that must survive an Ivanti
+  reset (D-078/D-079 trade-off).
+- Registration: one `HotIf` criterion object per process name
+  (`KeySequenceWindowCriteria`), because AutoHotkey identifies a hotkey
+  variant by that exact object. The same hotkey may exist in several
+  applications; within one application the first enabled item wins and later
+  ones get status `Conflict`. Items without an application get
+  `Geen applicatie`, other invalid items `Ongeldig`; `Hotkey()`
+  failures get `Fout`. Every reload first switches all previous variants
+  `Off`.
+- Execution: one sequence at a time (`KeySequenceRunning`); waits up to 2 s
+  for Ctrl/Alt/Shift/Win to be released so held modifiers do not leak into
+  the steps; checks before every key step that a window of the chosen
+  process is active (a dialog of the same application is fine) and stops
+  with a notification otherwise. Uses `Send` with fixed key names only, never
+  the clipboard.
+- Hotkeys must contain Ctrl, Alt or Win (`ValidateKeySequenceHotkey()`), so a
+  sequence can never block normal typing.
+- Pure parsing/validation functions are covered by `tests/SelfTests.ahk`.
 
 ## 10. Bundled package architecture
 

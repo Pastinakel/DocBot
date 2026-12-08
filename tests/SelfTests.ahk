@@ -21,7 +21,9 @@
 ; varianten, NormalizeSmsPhoneNumber) en de standaardlog-opschoonclassificatie
 ; (ClassifyDebugLogChunk; docs/DECISIONS.md D-062) en de herkenning van
 ; genegeerde klembordbronnen zoals TeleQ (MatchIgnoredClipboardSource;
-; docs/DECISIONS.md D-072).
+; docs/DECISIONS.md D-072), en de pure logica van toetsreeksen: stappen,
+; sneltoetsen, programmanamen, items en de standaardreeksen
+; (ParseKeySequenceStep e.v.; docs/DECISIONS.md D-081).
 ; Dit dekt bewust niet de bestands-I/O, GUI-vernieuwing of showMessage-paden
 ; van LoadHotstringsFromJson/LoadSpeedDialFromJson zelf, en ook niet de
 ; daadwerkelijke profiel-bootstrapkopie (InitializeUserStorage) — dat vereist
@@ -55,6 +57,12 @@ RunSelfTests() {
     RunSelfTestCase(results, "TestNormalizeSmsPhoneNumber", TestNormalizeSmsPhoneNumber)
     RunSelfTestCase(results, "TestClassifyDebugLogChunk", TestClassifyDebugLogChunk)
     RunSelfTestCase(results, "TestMatchIgnoredClipboardSource", TestMatchIgnoredClipboardSource)
+    RunSelfTestCase(results, "TestParseKeySequenceStep", TestParseKeySequenceStep)
+    RunSelfTestCase(results, "TestParseKeySequenceSteps", TestParseKeySequenceSteps)
+    RunSelfTestCase(results, "TestKeySequenceHotkey", TestKeySequenceHotkey)
+    RunSelfTestCase(results, "TestNormalizeKeySequenceProcess", TestNormalizeKeySequenceProcess)
+    RunSelfTestCase(results, "TestNormalizeKeySequenceItem", TestNormalizeKeySequenceItem)
+    RunSelfTestCase(results, "TestDefaultKeySequences", TestDefaultKeySequences)
 
     logText := ""
     for _, line in results["lines"]
@@ -547,4 +555,153 @@ TestMatchIgnoredClipboardSource(results) {
         MatchIgnoredClipboardSource(sources, "notepad.exe", "TeleQ - Kladblok"), "")
     AssertEqual(results, "Onbekend voorgrondvenster wordt niet herkend",
         MatchIgnoredClipboardSource(sources, "", ""), "")
+}
+
+; Toetsreeksen (docs/DECISIONS.md D-081): één stap omzetten naar
+; AutoHotkey-Send-syntaxis en een vaste weergave.
+TestParseKeySequenceStep(results) {
+    step := ParseKeySequenceStep("Shift+Esc")
+    AssertEqual(results, "Shift+Esc wordt +{Escape}", step["Send"], "+{Escape}")
+    AssertEqual(results, "Shift+Esc wordt weergegeven als Shift+Esc", step["Display"], "Shift+Esc")
+
+    step := ParseKeySequenceStep("ALT-V")
+    AssertEqual(results, "ALT-V (koppelteken, hoofdletters) wordt !{v}", step["Send"], "!{v}")
+    AssertEqual(results, "ALT-V wordt weergegeven als Alt+V", step["Display"], "Alt+V")
+
+    step := ParseKeySequenceStep("pijl omlaag")
+    AssertEqual(results, "pijl omlaag wordt {Down}", step["Send"], "{Down}")
+    AssertEqual(results, "pijl omlaag wordt weergegeven als Pijl omlaag", step["Display"], "Pijl omlaag")
+
+    step := ParseKeySequenceStep("shift + ctrl + f5")
+    AssertEqual(results, "Modificatietoetsen krijgen een vaste volgorde", step["Send"], "^+{F5}")
+    AssertEqual(results, "Weergave volgt dezelfde vaste volgorde", step["Display"], "Ctrl+Shift+F5")
+
+    step := ParseKeySequenceStep("Wacht 500")
+    AssertEqual(results, "Wacht 500 is een pauzestap", step["Type"], "wait")
+    AssertEqual(results, "Wacht 500 duurt 500 ms", step["WaitMs"], 500)
+    AssertEqual(results, "Pauze 250 ms wordt herkend", ParseKeySequenceStep("pauze 250 ms")["WaitMs"], 250)
+
+    for _, invalid in ["", "Hyper+V", "Alt+", "Alt+Onbekend", "Wacht 0", "Wacht 999999"] {
+        threw := false
+        try ParseKeySequenceStep(invalid)
+        catch
+            threw := true
+        AssertTrue(results, "Ongeldige stap '" invalid "' wordt geweigerd", threw)
+    }
+}
+
+TestParseKeySequenceSteps(results) {
+    steps := ParseKeySequenceSteps(["Shift+Esc", "", "Pijl omlaag", "Alt+V", "Alt+Q"])
+    AssertEqual(results, "Lege regels worden overgeslagen", steps.Length, 4)
+    AssertEqual(results, "De volgorde blijft behouden", steps[4]["Send"], "!{q}")
+
+    AssertEqual(
+        results,
+        "Stapteksten worden naar de vaste weergave omgezet",
+        JoinKeySequenceSteps(NormalizeKeySequenceStepTexts(["shift-esc", "omlaag", "alt+v"])),
+        "Shift+Esc, Pijl omlaag, Alt+V"
+    )
+    AssertEqual(
+        results,
+        "Tekst met regeleinden wordt per regel gesplitst",
+        SplitKeySequenceStepsText("Shift+Esc`r`n`r`n  Alt+V  `nAlt+Q").Length,
+        3
+    )
+
+    message := ""
+    try ParseKeySequenceSteps(["Alt+V", "Onzin+Q"])
+    catch as stepsError
+        message := stepsError.Message
+    AssertTrue(results, "Een fout noemt het stapnummer", InStr(message, "Stap 2") = 1)
+
+    threw := false
+    try ParseKeySequenceSteps(["Wacht 100"])
+    catch
+        threw := true
+    AssertTrue(results, "Alleen pauzes zonder toetsstap wordt geweigerd", threw)
+
+    tooMany := []
+    loop KeySequenceMaxSteps() + 1
+        tooMany.Push("Tab")
+    threw := false
+    try ParseKeySequenceSteps(tooMany)
+    catch
+        threw := true
+    AssertTrue(results, "Meer dan het maximum aantal stappen wordt geweigerd", threw)
+}
+
+TestKeySequenceHotkey(results) {
+    AssertEqual(results, "!+V wordt !+v", NormalizeKeySequenceHotkey("!+V"), "!+v")
+    AssertEqual(results, "+!v en !+v zijn dezelfde sneltoets", NormalizeKeySequenceHotkey("+!v"), "!+v")
+    AssertEqual(results, "^F5 blijft ^F5", NormalizeKeySequenceHotkey("^F5"), "^F5")
+    AssertEqual(results, "Een combinatie met & is ongeldig", NormalizeKeySequenceHotkey("a & b"), "")
+    AssertEqual(results, "Een leeg veld is ongeldig", NormalizeKeySequenceHotkey(""), "")
+
+    AssertEqual(results, "Alt+Shift+V is toegestaan", ValidateKeySequenceHotkey("!+v"), "")
+    AssertEqual(results, "Ctrl+F5 is toegestaan", ValidateKeySequenceHotkey("^F5"), "")
+    AssertTrue(results, "Shift+V zonder Ctrl of Alt wordt geweigerd", ValidateKeySequenceHotkey("+v") != "")
+    AssertTrue(results, "Een losse letter wordt geweigerd", ValidateKeySequenceHotkey("v") != "")
+    AssertTrue(results, "Een lege sneltoets wordt geweigerd", ValidateKeySequenceHotkey("") != "")
+
+    AssertEqual(results, "!+v wordt weergegeven als Alt+Shift+V", FormatKeySequenceHotkey("!+v"), "Alt+Shift+V")
+    AssertEqual(results, "^Down wordt weergegeven als Ctrl+Pijl omlaag", FormatKeySequenceHotkey("^Down"), "Ctrl+Pijl omlaag")
+}
+
+TestNormalizeKeySequenceProcess(results) {
+    AssertEqual(results, "Programmanaam wordt kleine letters", NormalizeKeySequenceProcess("  WINWORD.EXE "), "winword.exe")
+    AssertEqual(results, "Een pad is geen programmanaam", NormalizeKeySequenceProcess("C:\Program Files\x.exe"), "")
+    AssertEqual(results, "Een naam zonder .exe is ongeldig", NormalizeKeySequenceProcess("HiX"), "")
+    AssertEqual(results, "Een lege naam is ongeldig", NormalizeKeySequenceProcess(""), "")
+}
+
+TestNormalizeKeySequenceItem(results) {
+    item := NormalizeKeySequenceItem(Map(
+        "Id", "toetsreeks-test",
+        "Name", " Volgend stuk ",
+        "Hotkey", "+!V",
+        "AppProcess", "Voorbeeld.EXE",
+        "Steps", ["Shift+Esc", "", "Alt+V"],
+        "StepDelayMs", 999999
+    ))
+    AssertEqual(results, "Naam wordt getrimd", item["Name"], "Volgend stuk")
+    AssertEqual(results, "Enabled is standaard aan", item["Enabled"], true)
+    AssertEqual(results, "Sneltoets krijgt de vaste schrijfwijze", item["Hotkey"], "!+v")
+    AssertEqual(results, "Programmanaam wordt genormaliseerd", item["AppProcess"], "voorbeeld.exe")
+    AssertEqual(results, "Lege stappen vallen weg", item["Steps"].Length, 2)
+    AssertEqual(results, "Pauze wordt begrensd tot het maximum", item["StepDelayMs"], KeySequenceMaxStepDelayMs())
+    AssertEqual(results, "Een geldig item heeft geen probleem", GetKeySequenceItemProblem(item), "")
+
+    again := NormalizeKeySequenceItem(item)
+    AssertEqual(results, "Normaliseren is idempotent (sneltoets)", again["Hotkey"], item["Hotkey"])
+    AssertEqual(results, "Normaliseren is idempotent (Id)", again["Id"], item["Id"])
+
+    empty := NormalizeKeySequenceItem(Map())
+    AssertTrue(results, "Een leeg item krijgt een Id", empty["Id"] != "")
+    AssertEqual(results, "Een leeg item krijgt de standaardpauze", empty["StepDelayMs"], KeySequenceDefaultStepDelayMs())
+    AssertTrue(results, "Een leeg item is ongeldig", GetKeySequenceItemProblem(empty) != "")
+
+    noApp := NormalizeKeySequenceItem(Map("Name", "x", "Hotkey", "!+v", "Steps", ["Alt+V"]))
+    AssertTrue(results, "Een item zonder applicatie is ongeldig", GetKeySequenceItemProblem(noApp) != "")
+}
+
+TestDefaultKeySequences(results) {
+    defaults := DefaultKeySequences()
+    AssertEqual(results, "Er zijn drie standaardreeksen", defaults.Length, 3)
+
+    seenHotkeys := Map()
+    seenIds := Map()
+    for _, item in defaults {
+        AssertTrue(results, "Standaardreeks '" item["Name"] "' heeft geldige stappen", ParseKeySequenceSteps(item["Steps"]).Length > 0)
+        AssertEqual(results, "Standaardreeks '" item["Name"] "' heeft een geldige sneltoets", ValidateKeySequenceHotkey(item["Hotkey"]), "")
+        AssertTrue(results, "Standaardreeks '" item["Name"] "' heeft een unieke sneltoets", !seenHotkeys.Has(item["Hotkey"]))
+        AssertTrue(results, "Standaardreeks '" item["Name"] "' heeft een unieke ID", !seenIds.Has(item["Id"]))
+        AssertEqual(results, "Standaardreeks '" item["Name"] "' wacht op de keuze van de applicatie", item["AppProcess"], "")
+        seenHotkeys[item["Hotkey"]] := true
+        seenIds[item["Id"]] := true
+    }
+
+    third := defaults[3]
+    AssertEqual(results, "De derde standaardreeks opent Voorblad en Naslag", third["Name"], "Voorblad en Naslag openen")
+    AssertEqual(results, "Voorblad en Naslag gebruikt Alt+Shift+O", FormatKeySequenceHotkey(third["Hotkey"]), "Alt+Shift+O")
+    AssertEqual(results, "Voorblad en Naslag: Alt+V, 100 ms, Alt+Q", JoinKeySequenceSteps(third["Steps"]), "Alt+V, Wacht 100, Alt+Q")
 }

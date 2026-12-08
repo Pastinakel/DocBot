@@ -38,7 +38,7 @@ if HasCommandLineArgument("--selftest") {
     ExitApp(exitCode)
 }
 
-global AppVersion := "2.6-dev.1"
+global AppVersion := "2.6-dev.2"
 
 ; Toegang tot het debugvenster is gekoppeld aan het Windows-account, niet
 ; aan een instelling die iedereen zelf kan aanzetten.
@@ -65,6 +65,10 @@ global DefaultHotstringFile := UserDataDir "\hotstrings.json"
 global DefaultPackageSettingsFile := UserDataDir "\package-settings.json"
 global DefaultSpeedDialFile := UserDataDir "\speeddial.json"
 global DefaultSmsDefaultTextFile := UserDataDir "\sms-default-texts.json"
+; Toetsreeksen staan, net als de hotstrings, op OneDrive in de gebruikersmap
+; en niet in het register: het zijn tekstachtige gebruikersgegevens die een
+; reset van de Ivanti-personalisatie moeten overleven (D-081).
+global DefaultKeySequenceFile := UserDataDir "\toetsreeksen.json"
 ; Reservekopie op OneDrive van de telefonie-instellingen uit het register,
 ; voor herstel na een reset van de Ivanti-personalisatie (D-079).
 global TelephonyBackupFile := UserDataDir "\telefonie-backup.json"
@@ -292,8 +296,25 @@ global Hotstrings := DefaultPersonalHotstrings()
 global SmsDefaultTextSchemaVersion := 1
 global SmsDefaultTexts := Map()
 
+; Toetsreeksen (D-081): een sneltoets die in één, door de gebruiker gekozen
+; applicatie een vaste reeks toetsaanslagen afspeelt. KeySequences bevat de
+; persoonlijke reeksen uit toetsreeksen.json; bij de eerste start gevuld met
+; DefaultKeySequences(). RuntimeKeySequenceHotkeys houdt bij welke
+; sneltoetsvarianten op dit moment bij AutoHotkey geregistreerd zijn;
+; KeySequenceWindowCriteria bewaart per programmanaam hetzelfde HotIf-
+; functieobject, omdat AutoHotkey een variant alleen via precies dat object
+; terugvindt. Allemaal vóór de opslagladers en BuildMainGui() nodig.
+global KeySequenceSchemaVersion := 1
+global KeySequences := []
+global KeySequenceStatus := Map()
+global RuntimeKeySequenceHotkeys := []
+global KeySequenceWindowCriteria := Map()
+global KeySequenceRunning := false
+global KeySequenceLV := 0
+global KeySequenceEditorGui := 0
+
 global MainGui := 0
-global Pages := Map("overzicht", [], "telefonie", [], "tekstvervanging", [], "instellingen", [], "help", [], "over", [])
+global Pages := Map("overzicht", [], "telefonie", [], "tekstvervanging", [], "toetsreeksen", [], "instellingen", [], "help", [], "over", [])
 global CurrentPage := ""
 global HelpSections := []
 global HelpOpenSection := 1
@@ -510,7 +531,8 @@ global StorageRetryLoaders := [
     Map("Name", "Hotstrings", "Fn", InitializeHotstringStorage, "Ready", false, "Notified", false),
     Map("Name", "Pakketkeuzes", "Fn", InitializePackageSettings, "Ready", false, "Notified", false),
     Map("Name", "Snelkiesnummers", "Fn", InitializeSpeedDialStorage, "Ready", false, "Notified", false),
-    Map("Name", "SMS-standaardteksten", "Fn", InitializeSmsDefaultTextStorage, "Ready", false, "Notified", false)
+    Map("Name", "SMS-standaardteksten", "Fn", InitializeSmsDefaultTextStorage, "Ready", false, "Notified", false),
+    Map("Name", "Toetsreeksen", "Fn", InitializeKeySequenceStorage, "Ready", false, "Notified", false)
 ]
 global StorageRetryAttempts := 0
 ; Naam van de lader die op dit moment via StorageRetry_AttemptLoader()
@@ -612,6 +634,7 @@ BuildMainGui() {
     global InstellingenAutoSaveCheck, InstellingenFilePathEdit, InstellingenSmsActionDropDown
     global InstellingenSmsDefaultTextEdit, InstellingenSmsDefaultTextHint
     global InstellingenPendingSmsDefaultTexts
+    global KeySequenceLV
 
     MainGui := Gui("-MaximizeBox", "DocBot")
     MainGui.BackColor := C["Window"]
@@ -663,12 +686,15 @@ BuildMainGui() {
     AddNavButton("overzicht", Chr(0xE80F), "Overzicht", 110)
     AddNavButton("telefonie", Chr(0xE717), "Telefonie", 162)
     AddNavButton("tekstvervanging", Chr(0xE8FD), "Hotstrings", 214)
-    AddNavButton("instellingen", Chr(0xE713), "Instellingen", 266)
-    AddNavButton("help", Chr(0xE82D), "Help", 318)
-    AddNavButton("over", Chr(0xE946), "Over", 370)
+    AddNavButton("toetsreeksen", Chr(0xE765), "Toetsreeksen", 266)
+    AddNavButton("instellingen", Chr(0xE713), "Instellingen", 318)
+    AddNavButton("help", Chr(0xE82D), "Help", 370)
+    AddNavButton("over", Chr(0xE946), "Over", 422)
 
-    MainGui.AddText("x24 y426 w164 h1 Background" C["Border"], "")
-    AddExitButton(444)
+    ; Met de pagina Toetsreeksen erbij schuiven scheidingslijn en Afsluiten
+    ; één knophoogte (52px) op; Afsluiten eindigt zo nog vóór de lijn op y548.
+    MainGui.AddText("x24 y478 w164 h1 Background" C["Border"], "")
+    AddExitButton(496)
 
     MainGui.AddText("x24 y548 w162 h1 Background" C["Border"], "")
 
@@ -948,6 +974,58 @@ BuildMainGui() {
     AddPageControl("tekstvervanging", HotPrivacyHint)
 
     ; -------------------------------------------------------------------------
+    ; PAGINA: TOETSREEKSEN
+    ; -------------------------------------------------------------------------
+
+    AddPageHeader("toetsreeksen", "Toetsreeksen", "Speel met één sneltoets een vaste reeks toetsen af in een gekozen applicatie.")
+
+    ; toetsreeksen.json staat op OneDrive (D-081): deze pagina volgt alleen
+    ; de eigen lader, zoals Telefonie de lader Snelkiesnummers volgt.
+    AddDegradedBanner(
+        "toetsreeksen",
+        92,
+        "Instellingen worden geladen. Toetsreeksen zijn nog niet beschikbaar.",
+        "show-until-loader:Toetsreeksen"
+    )
+    MarkDegradedGateStart("toetsreeksen")
+
+    ; Eindigt net als de andere pagina's op y=648.
+    AddCard("toetsreeksen", 236, 92, 736, 556)
+    AddCardLabel("toetsreeksen", 260, 114, 300, 24, "Toetsreeksen", "s14 bold c" C["Text"])
+
+    KeySequenceLV := MainGui.AddListView(
+        "x252 y152 w704 h430 Grid -Multi",
+        ["Status", "Naam", "Sneltoets", "Applicatie", "Stappen", "ID"]
+    )
+    KeySequenceLV.ModifyCol(1, 110)
+    KeySequenceLV.ModifyCol(2, 170)
+    KeySequenceLV.ModifyCol(3, 120)
+    KeySequenceLV.ModifyCol(4, 120)
+    KeySequenceLV.ModifyCol(5, 180)
+    KeySequenceLV.ModifyCol(6, 0)  ; stabiele ID blijft aan de rij gekoppeld bij sorteren
+    KeySequenceLV.OnEvent("DoubleClick", EditSelectedKeySequence)
+    AddPageControl("toetsreeksen", KeySequenceLV)
+
+    AddFlatButton("toetsreeksen", 252, 596, 140, 36, Chr(0xE710) "  Nieuw", NewKeySequence, false)
+    AddFlatButton("toetsreeksen", 402, 596, 140, 36, Chr(0xE70F) "  Wijzig", EditSelectedKeySequence, false)
+    AddFlatButton("toetsreeksen", 552, 596, 140, 36, Chr(0xE74D) "  Verwijder", DeleteSelectedKeySequence, false)
+
+    MarkDegradedGateEnd("toetsreeksen", "hide-until-loader:Toetsreeksen")
+
+    ; Zelfde blijvende gele hint als de privacyregel op Hotstrings: geen
+    ; data-afhankelijke inhoud, dus bewust ongated.
+    keySequenceHintSurface := MainGui.AddText("x236 y655 w736 h38 BackgroundFDF0DE", "")
+    AddPageControl("toetsreeksen", keySequenceHintSurface)
+    keySequenceHintAccent := MainGui.AddText("x236 y655 w4 h38 BackgroundF08200", "")
+    AddPageControl("toetsreeksen", keySequenceHintAccent)
+    keySequenceHint := MainGui.AddText(
+        "x252 y666 w704 h20 BackgroundFDF0DE",
+        "ℹ️  Een toetsreeks werkt alleen in de gekozen applicatie. Controleer zelf wat de toetsen daar doen."
+    )
+    keySequenceHint.SetFont("s10 c5C3600", "Segoe UI")
+    AddPageControl("toetsreeksen", keySequenceHint)
+
+    ; -------------------------------------------------------------------------
     ; PAGINA: INSTELLINGEN
     ; -------------------------------------------------------------------------
 
@@ -1138,6 +1216,23 @@ BuildMainGui() {
         Map("Hotstrings", "tekstvervanging")
     )
     HotstringHelpSectionIndex := HelpSections.Length
+    AddHelpAccordionSection(
+        "Hoe gebruik ik toetsreeksen?",
+        "Met een toetsreeks speelt DocBot op één sneltoets een vaste reeks toetsen af, "
+        "bijvoorbeeld Shift+Esc, Pijl omlaag, Alt+V en Alt+Q. Dat scheelt werk als je "
+        "dezelfde handelingen steeds herhaalt."
+        "`r`n`r`nOpen Toetsreeksen in DocBot. Daar staan al drie standaardreeksen voor HiX; "
+        "kies daarvoor eerst met Wijzig de applicatie. Met Nieuw maak je een eigen reeks. Geef de reeks een naam, kies een sneltoets met Ctrl "
+        "of Alt (bijvoorbeeld Alt+Shift+V) en kies de applicatie waarin de reeks werkt. "
+        "Zet elke stap op een eigen regel; Wacht 500 voegt een pauze van 500 ms toe."
+        "`r`n`r`nDe sneltoets werkt alleen als die applicatie het actieve venster is. "
+        "Laat de sneltoets los; daarna speelt DocBot de stappen af. Wordt tussendoor een "
+        "andere applicatie actief, dan stopt DocBot de reeks."
+        "`r`n`r`nDocBot weet niet wat de toetsen in de applicatie doen. Controleer dat "
+        "zelf voordat je een reeks gaat gebruiken.",
+        ["Toetsreeksen", "Wijzig", "Nieuw", "Wacht 500", "alleen", "stopt DocBot de reeks", "DocBot weet niet wat de toetsen in de applicatie doen"],
+        Map("Toetsreeksen", "toetsreeksen")
+    )
     RefreshHelpAccordion()
 
     ; De bestaande footer wordt volledig vervangen door een herkenbare
@@ -1219,6 +1314,7 @@ BuildMainGui() {
     RefreshRegistrationTexts()
     RefreshHotstringList()
     RefreshSpeedDialList()
+    RefreshKeySequenceList()
     ShowPage("overzicht")
 
     ; Doet niets zolang StorageAllReady nog false is (degraded mode): dan
@@ -2685,6 +2781,8 @@ ShowPage(pageKey, *) {
 
     if pageKey = "tekstvervanging"
         RefreshHotstringList()
+    else if pageKey = "toetsreeksen"
+        RefreshKeySequenceList()
     else if pageKey = "overzicht" {
         UpdateRegisterButtonState()
         ReevaluateTipBannerCondition()
@@ -2727,7 +2825,7 @@ BuildAboutText() {
     global AppVersion
 
     text := "DocBot versie " AppVersion "`r`n`r`n"
-    text .= "DocBot is productiviteitssoftware voor medewerkers in een beheerde bedrijfsomgeving. De software vervangt ingestelde afkortingen (hotstrings), herkent en normaliseert telefoonnummers op het Windows-klembord en kan deze doorgeven aan een geconfigureerde interne telefoniedienst of invullen in een geconfigureerde SMS-webapplicatie. DocBot verzendt zelf geen SMS-berichten.`r`n`r`n"
+    text .= "DocBot is productiviteitssoftware voor medewerkers in een beheerde bedrijfsomgeving. De software vervangt ingestelde afkortingen (hotstrings), herkent en normaliseert telefoonnummers op het Windows-klembord en kan deze doorgeven aan een geconfigureerde interne telefoniedienst of invullen in een geconfigureerde SMS-webapplicatie. DocBot verzendt zelf geen SMS-berichten. Met toetsreeksen speelt DocBot op één sneltoets een vaste reeks toetsen af in een zelf gekozen applicatie.`r`n`r`n"
     text .= "DocBot is ontstaan vanuit behoeften in een ziekenhuisomgeving en wordt daar ook toegepast. De software verricht geen medische analyse van patiëntgegevens, trekt geen klinische conclusies en geeft geen diagnose-, behandel-, doserings- of monitoringsadvies.`r`n`r`n"
     text .= "Het is een projectje dat in vrije tijd wordt onderhouden en waar het Meander geen support op levert. Suggesties zijn welkom.`r`n`r`n"
     text .= "DocBot is het resultaat van een langlopende en zeer inspirerende samenwerking vanuit de drive om te innoveren tussen Steven Giesbers, Seyit Seme en onderstaande.`r`n`r`n"
@@ -9534,6 +9632,8 @@ RefreshInstellingenValuesAfterReady() {
 }
 
 StorageRetry_OnLoaderReady(name) {
+    global MainGui, CurrentPage
+
     switch name {
         case "Gebruikersmap":
             ; Geen eigen verversing nodig: de overige laders in dezelfde
@@ -9559,6 +9659,12 @@ StorageRetry_OnLoaderReady(name) {
         case "SMS-standaardteksten":
             RefreshInstellingenSmsFieldIfReady()
             RefreshAfterTelephonyLoaderReady()
+        case "Toetsreeksen":
+            ; De lader registreert de sneltoetsen zelf; hier alleen de
+            ; pagina zichtbaar maken zodra deze lader klaar is (D-081).
+            RefreshKeySequenceList()
+            if IsObject(MainGui) && CurrentPage = "toetsreeksen"
+                ShowPage(CurrentPage)
     }
 }
 
@@ -11110,6 +11216,973 @@ HandleAppExit(*) {
     for _, hBitmap in UiBitmaps
         try DllCall("gdi32\DeleteObject", "ptr", hBitmap)
     UiBitmaps := []
+}
+
+; =============================================================================
+; TOETSREEKSEN
+; =============================================================================
+; Een toetsreeks speelt op een sneltoets een vaste reeks toetsaanslagen af,
+; uitsluitend wanneer de door de gebruiker gekozen applicatie (procesnaam)
+; het actieve venster is. DocBot leest daarbij niets uit die applicatie,
+; gebruikt het klembord niet en voegt geen eigen inhoud toe: de stappen zijn
+; vaste toetsen die de gebruiker zelf heeft ingesteld of als standaardreeks
+; heeft gekregen. Zie docs/DECISIONS.md D-081.
+;
+; De pure functies (Parse*/Normalize*/Validate*/Format*/Split*/Join*) raken
+; geen globals, bestanden of GUI aan en worden gedekt door
+; tests\SelfTests.ahk. Ze worden daar al vóór het globals-blok aangeroepen.
+
+KeySequenceMaxSteps() => 50
+KeySequenceMaxWaitMs() => 10000
+KeySequenceDefaultStepDelayMs() => 150
+KeySequenceMaxStepDelayMs() => 2000
+
+; Toetsnamen die een gebruiker in een stap mag typen (Nederlands en Engels,
+; hoofdletterongevoelig), met de AutoHotkey-naam waarnaar ze vertalen.
+KeySequenceKeyNames() {
+    static names := BuildKeySequenceKeyNames()
+    return names
+}
+
+BuildKeySequenceKeyNames() {
+    names := Map()
+    names.CaseSense := false
+    aliasList := [
+        ["Escape", ["Esc", "Escape"]],
+        ["Enter", ["Enter", "Return"]],
+        ["Tab", ["Tab"]],
+        ["Space", ["Space", "Spatie", "Spatiebalk"]],
+        ["Backspace", ["Backspace", "BS"]],
+        ["Delete", ["Delete", "Del"]],
+        ["Insert", ["Insert", "Ins"]],
+        ["Home", ["Home", "Begin", "Pos1"]],
+        ["End", ["End", "Einde"]],
+        ["PgUp", ["PgUp", "PageUp", "Page Up", "Pagina omhoog"]],
+        ["PgDn", ["PgDn", "PageDown", "Page Down", "Pagina omlaag"]],
+        ["Up", ["Up", "Omhoog", "Pijl omhoog", "Pijltje omhoog"]],
+        ["Down", ["Down", "Omlaag", "Pijl omlaag", "Pijltje omlaag"]],
+        ["Left", ["Left", "Links", "Pijl links", "Pijltje links", "Pijl naar links"]],
+        ["Right", ["Right", "Rechts", "Pijl rechts", "Pijltje rechts", "Pijl naar rechts"]],
+        ["AppsKey", ["AppsKey", "Menu", "Contextmenu"]]
+    ]
+    for _, entry in aliasList {
+        for _, alias in entry[2]
+            names[alias] := entry[1]
+    }
+    loop 24
+        names["F" A_Index] := "F" A_Index
+    return names
+}
+
+; Vaste, Nederlandstalige weergave van een AutoHotkey-toetsnaam, zodat de
+; lijst en het bewerkvenster altijd dezelfde schrijfwijze tonen.
+KeySequenceKeyDisplayName(ahkName) {
+    static displayNames := Map(
+        "Escape", "Esc", "Enter", "Enter", "Tab", "Tab", "Space", "Spatie",
+        "Backspace", "Backspace", "Delete", "Delete", "Insert", "Insert",
+        "Home", "Home", "End", "End", "PgUp", "Page Up", "PgDn", "Page Down",
+        "Up", "Pijl omhoog", "Down", "Pijl omlaag", "Left", "Pijl links",
+        "Right", "Pijl rechts", "AppsKey", "Menu"
+    )
+    return displayNames.Has(ahkName) ? displayNames[ahkName] : ahkName
+}
+
+; Zet één regel zoals "Shift+Esc", "alt-v", "Pijl omlaag" of "Wacht 500"
+; om naar een uitvoerbare stap. Gooit een Error met een Nederlandse,
+; voor de gebruiker leesbare melding bij een onbekende toets.
+ParseKeySequenceStep(text) {
+    text := Trim(text)
+    if text = ""
+        throw Error("De stap is leeg.")
+
+    if RegExMatch(text, "i)^(?:wacht|pauze|wait)\s*(\d+)\s*(?:ms)?$", &waitMatch) {
+        waitMs := waitMatch[1] + 0
+        if waitMs < 1 || waitMs > KeySequenceMaxWaitMs()
+            throw Error(Format("Een pauze moet tussen 1 en {1} ms liggen.", KeySequenceMaxWaitMs()))
+        return Map("Type", "wait", "WaitMs", waitMs, "Send", "", "Display", "Wacht " waitMs)
+    }
+
+    ; + en - zijn allebei toegestaan als scheidingsteken ("Alt+V", "ALT-V").
+    parts := StrSplit(RegExReplace(text, "\s*[+\-]\s*", "+"), "+")
+    keyText := Trim(parts.Pop())
+    if keyText = ""
+        throw Error("'" text "' bevat geen toets.")
+
+    hasCtrl := false, hasAlt := false, hasShift := false, hasWin := false
+    for _, part in parts {
+        switch StrLower(Trim(part)) {
+            case "ctrl", "control", "strg":
+                hasCtrl := true
+            case "alt":
+                hasAlt := true
+            case "shift":
+                hasShift := true
+            case "win", "windows":
+                hasWin := true
+            default:
+                throw Error("'" Trim(part) "' is geen modificatietoets. Gebruik Ctrl, Alt, Shift of Win.")
+        }
+    }
+
+    names := KeySequenceKeyNames()
+    if names.Has(keyText) {
+        ahkKey := names[keyText]
+        displayKey := KeySequenceKeyDisplayName(ahkKey)
+    } else if StrLen(keyText) = 1 && RegExMatch(keyText, "^[^\s{}]$") {
+        ahkKey := StrLower(keyText)
+        displayKey := StrUpper(keyText)
+    } else {
+        throw Error("'" keyText "' is geen bekende toets.")
+    }
+
+    sendPrefix := (hasCtrl ? "^" : "") (hasAlt ? "!" : "") (hasShift ? "+" : "") (hasWin ? "#" : "")
+    displayPrefix := (hasCtrl ? "Ctrl+" : "") (hasAlt ? "Alt+" : "") (hasShift ? "Shift+" : "") (hasWin ? "Win+" : "")
+    return Map(
+        "Type", "keys",
+        "WaitMs", 0,
+        "Send", sendPrefix "{" ahkKey "}",
+        "Display", displayPrefix displayKey
+    )
+}
+
+; Zet een lijst stapteksten om naar uitvoerbare stappen. Lege regels worden
+; overgeslagen. Gooit een Error met het stapnummer bij de eerste fout.
+ParseKeySequenceSteps(steps) {
+    if !(steps is Array)
+        throw Error("De stappen moeten een lijst zijn.")
+
+    compiled := []
+    keyStepCount := 0
+    for _, stepText in steps {
+        if IsObject(stepText)
+            throw Error("Stap " (compiled.Length + 1) " is geen tekst.")
+        if Trim(stepText) = ""
+            continue
+
+        try {
+            step := ParseKeySequenceStep(stepText)
+        } catch as stepError {
+            throw Error("Stap " (compiled.Length + 1) ": " stepError.Message)
+        }
+        compiled.Push(step)
+        if step["Type"] = "keys"
+            keyStepCount += 1
+    }
+
+    if keyStepCount = 0
+        throw Error("Een toetsreeks heeft minstens één toetsstap nodig.")
+    if compiled.Length > KeySequenceMaxSteps()
+        throw Error(Format("Een toetsreeks mag maximaal {1} stappen hebben.", KeySequenceMaxSteps()))
+
+    return compiled
+}
+
+; Eén stap per regel; lege regels vallen weg.
+SplitKeySequenceStepsText(text) {
+    steps := []
+    for _, line in StrSplit(StrReplace(text, "`r"), "`n") {
+        line := Trim(line)
+        if line != ""
+            steps.Push(line)
+    }
+    return steps
+}
+
+JoinKeySequenceSteps(steps, separator := ", ") {
+    result := ""
+    for index, step in steps
+        result .= (index > 1 ? separator : "") step
+    return result
+}
+
+; Schrijft stappen terug in de vaste weergave (bijv. "alt-v" wordt "Alt+V").
+NormalizeKeySequenceStepTexts(steps) {
+    displaySteps := []
+    for _, step in ParseKeySequenceSteps(steps)
+        displaySteps.Push(step["Display"])
+    return displaySteps
+}
+
+; Eén vaste schrijfwijze voor een sneltoets: modificatietekens in de
+; volgorde ^!+# en een enkel teken in kleine letters, zodat "!+V" en "+!v"
+; als dezelfde sneltoets gelden. Alleen de gewone modificatietekens; geen
+; AutoHotkey-voorvoegsels als ~, $ of *, en geen combinaties met &.
+; Geeft "" bij een ongeldige waarde.
+NormalizeKeySequenceHotkey(hotkeyText) {
+    hotkeyText := Trim(hotkeyText)
+    if !RegExMatch(hotkeyText, "^([\^!+#]*)(.+)$", &hotkeyMatch)
+        return ""
+
+    modifiers := hotkeyMatch[1]
+    key := Trim(hotkeyMatch[2])
+    if StrLen(key) = 1 {
+        if RegExMatch(key, "[\s{}]")
+            return ""
+        key := StrLower(key)
+    } else if !RegExMatch(key, "^[A-Za-z][A-Za-z0-9]*$") {
+        return ""
+    }
+
+    return (InStr(modifiers, "^") ? "^" : "")
+        . (InStr(modifiers, "!") ? "!" : "")
+        . (InStr(modifiers, "+") ? "+" : "")
+        . (InStr(modifiers, "#") ? "#" : "")
+        . key
+}
+
+; "" als de sneltoets bruikbaar is, anders een melding voor de gebruiker.
+; Een sneltoets zonder Ctrl, Alt of Win zou gewone tekstinvoer in de
+; gekozen applicatie blokkeren en is daarom niet toegestaan.
+ValidateKeySequenceHotkey(hotkeyText) {
+    normalized := NormalizeKeySequenceHotkey(hotkeyText)
+    if normalized = ""
+        return "Kies een sneltoets."
+
+    RegExMatch(normalized, "^([\^!+#]*)(.+)$", &hotkeyMatch)
+    modifiers := hotkeyMatch[1]
+    if !(InStr(modifiers, "^") || InStr(modifiers, "!") || InStr(modifiers, "#"))
+        return "Gebruik in de sneltoets minstens Ctrl of Alt, bijvoorbeeld Alt+Shift+V, zodat gewoon typen niet wordt geblokkeerd."
+    return ""
+}
+
+FormatKeySequenceHotkey(hotkeyText) {
+    normalized := NormalizeKeySequenceHotkey(hotkeyText)
+    if normalized = ""
+        return Trim(hotkeyText)
+
+    RegExMatch(normalized, "^([\^!+#]*)(.+)$", &hotkeyMatch)
+    modifiers := hotkeyMatch[1]
+    key := hotkeyMatch[2]
+    names := KeySequenceKeyNames()
+    if StrLen(key) = 1
+        key := StrUpper(key)
+    else if names.Has(key)
+        key := KeySequenceKeyDisplayName(names[key])
+
+    return (InStr(modifiers, "^") ? "Ctrl+" : "")
+        . (InStr(modifiers, "!") ? "Alt+" : "")
+        . (InStr(modifiers, "+") ? "Shift+" : "")
+        . (InStr(modifiers, "#") ? "Win+" : "")
+        . key
+}
+
+; Programmanaam van de gekozen applicatie, bijv. "winword.exe", in kleine
+; letters. Alleen de bestandsnaam: geen pad, geen venstertitel (een titel
+; kan patiëntgegevens bevatten). Geeft "" bij een ongeldige waarde.
+NormalizeKeySequenceProcess(name) {
+    name := StrLower(Trim(name))
+    if !RegExMatch(name, '^[^\\/:*?"<>|]+\.exe$')
+        return ""
+    return name
+}
+
+ReadKeySequenceText(raw, field) {
+    return raw.Has(field) && !IsObject(raw[field]) ? Trim(raw[field] "") : ""
+}
+
+CreateKeySequenceId() {
+    static sequence := 0
+    sequence += 1
+    return Format(
+        "toetsreeks-{1}-{2:06}-{3}",
+        FormatTime(, "yyyyMMddHHmmss"),
+        Random(0, 999999),
+        sequence
+    )
+}
+
+; Maakt van een opgeslagen of ingevoerd item een volledig item met alle
+; velden. Ongeldige waarden blijven bewaard (de gebruiker ziet ze als
+; Ongeldig en kan ze herstellen) in plaats van stil te verdwijnen.
+NormalizeKeySequenceItem(raw) {
+    item := Map()
+    item["Id"] := ReadKeySequenceText(raw, "Id")
+    if item["Id"] = ""
+        item["Id"] := CreateKeySequenceId()
+    item["Name"] := ReadKeySequenceText(raw, "Name")
+    item["Enabled"] := raw.Has("Enabled") ? (raw["Enabled"] ? true : false) : true
+
+    hotkeyText := ReadKeySequenceText(raw, "Hotkey")
+    normalizedHotkey := NormalizeKeySequenceHotkey(hotkeyText)
+    item["Hotkey"] := normalizedHotkey != "" ? normalizedHotkey : hotkeyText
+
+    process := ReadKeySequenceText(raw, "AppProcess")
+    normalizedProcess := NormalizeKeySequenceProcess(process)
+    item["AppProcess"] := normalizedProcess != "" ? normalizedProcess : process
+
+    steps := []
+    if raw.Has("Steps") && raw["Steps"] is Array {
+        for _, step in raw["Steps"] {
+            if !IsObject(step) && Trim(step) != ""
+                steps.Push(Trim(step))
+        }
+    }
+    item["Steps"] := steps
+
+    delay := KeySequenceDefaultStepDelayMs()
+    if raw.Has("StepDelayMs") && !IsObject(raw["StepDelayMs"]) && IsNumber(raw["StepDelayMs"])
+        delay := Integer(raw["StepDelayMs"])
+    item["StepDelayMs"] := Max(0, Min(delay, KeySequenceMaxStepDelayMs()))
+
+    item["Origin"] := ReadKeySequenceText(raw, "Origin")
+    return item
+}
+
+; "" als het item kan worden geregistreerd, anders de reden.
+GetKeySequenceItemProblem(item) {
+    if Trim(item["Name"]) = ""
+        return "De naam ontbreekt."
+    hotkeyProblem := ValidateKeySequenceHotkey(item["Hotkey"])
+    if hotkeyProblem != ""
+        return hotkeyProblem
+    if NormalizeKeySequenceProcess(item["AppProcess"]) = ""
+        return "Kies de applicatie waarin de toetsreeks werkt."
+    try {
+        ParseKeySequenceSteps(item["Steps"])
+    } catch as stepsError {
+        return stepsError.Message
+    }
+    return ""
+}
+
+; De standaardreeksen voor HiX (D-081). Zonder applicatie: de programmanaam
+; van HiX verschilt per werkplek, dus de gebruiker kiest die eerst met
+; Wijzig; tot dan heeft de reeks de status "Geen applicatie" en is de
+; sneltoets niet actief. Alleen toegevoegd zolang toetsreeksen.json nog niet
+; bestaat (eerste start); een verwijderde standaardreeks komt niet terug.
+DefaultKeySequences() {
+    defaults := [
+        ["standaard-volgende-stuk", "Volgende stuk beoordelen", "!+v", ["Shift+Esc", "Pijl omlaag", "Alt+V", "Alt+Q"]],
+        ["standaard-vorige-stuk", "Vorige stuk", "!+c", ["Shift+Esc", "Pijl omhoog", "Alt+V", "Alt+Q"]],
+        ["standaard-voorblad-naslag", "Voorblad en Naslag openen", "!+o", ["Alt+V", "Wacht 100", "Alt+Q"]]
+    ]
+    items := []
+    for _, entry in defaults {
+        items.Push(NormalizeKeySequenceItem(Map(
+            "Id", entry[1],
+            "Name", entry[2],
+            "Enabled", true,
+            "Hotkey", entry[3],
+            "AppProcess", "",
+            "Steps", entry[4],
+            "StepDelayMs", KeySequenceDefaultStepDelayMs(),
+            "Origin", "default"
+        )))
+    }
+    return items
+}
+
+; ---------------------------------------------------------------------------
+; Toetsreeksen - opslag
+; ---------------------------------------------------------------------------
+
+; Lader "Toetsreeksen" (StorageRetryLoaders). Wacht tot de gebruikersmap
+; er is, zodat een nog niet zichtbaar bestand niet als "nog geen
+; toetsreeksen" wordt gelezen. Zonder bestand (eerste start) begint de lijst
+; met de standaardreeksen, die meteen worden opgeslagen; mislukt dat, dan
+; probeert de lader het later opnieuw.
+InitializeKeySequenceStorage() {
+    global DefaultKeySequenceFile, KeySequences
+
+    if !IsStorageLoaderReady("Gebruikersmap")
+        return false
+
+    if !FileExist(DefaultKeySequenceFile) {
+        KeySequences := DefaultKeySequences()
+        if !WriteKeySequencesToJson(DefaultKeySequenceFile, false)
+            return false
+        ReloadKeySequenceHotkeys()
+        RefreshKeySequenceList()
+        return true
+    }
+
+    return LoadKeySequencesFromJson(DefaultKeySequenceFile)
+}
+
+LoadKeySequencesFromJson(path) {
+    global KeySequences, KeySequenceSchemaVersion
+
+    try {
+        jsonText := FileRead(path, "UTF-8")
+        jsonText := LTrim(jsonText, Chr(0xFEFF))
+        document := Jxon_Load(&jsonText)
+
+        if !(document is Map)
+            throw Error("De JSON-hoofdstructuur moet een object zijn.")
+
+        schemaVersion := ReadSchemaVersion(document)
+        RejectNewerSchemaVersion(schemaVersion, KeySequenceSchemaVersion, "toetsreeksen.json")
+
+        if !document.Has("keySequences") || !(document["keySequences"] is Array)
+            throw Error("Het veld 'keySequences' ontbreekt of is geen lijst.")
+
+        loadedItems := []
+        seenIds := Map()
+        for _, rawItem in document["keySequences"] {
+            if !(rawItem is Map)
+                continue
+            item := NormalizeKeySequenceItem(rawItem)
+            if seenIds.Has(item["Id"])
+                item["Id"] := CreateKeySequenceId()
+            seenIds[item["Id"]] := true
+            loadedItems.Push(item)
+        }
+
+        KeySequences := loadedItems
+        ReloadKeySequenceHotkeys()
+        RefreshKeySequenceList()
+        return true
+    } catch as error {
+        ReportStorageError(
+            Format("De toetsreeksen konden niet worden geladen.`n`n{1}`n`n{2}", path, error.Message),
+            false
+        )
+        return false
+    }
+}
+
+BuildKeySequenceDocument() {
+    global KeySequences, KeySequenceSchemaVersion
+
+    items := []
+    for _, item in KeySequences {
+        items.Push(Map(
+            "Id", item["Id"],
+            "Name", item["Name"],
+            "Enabled", item["Enabled"] ? true : false,
+            "Hotkey", item["Hotkey"],
+            "AppProcess", item["AppProcess"],
+            "Steps", item["Steps"],
+            "StepDelayMs", item["StepDelayMs"],
+            "Origin", item["Origin"]
+        ))
+    }
+    return Map("schemaVersion", KeySequenceSchemaVersion, "keySequences", items)
+}
+
+; Zelfde atomaire opslag als SaveHotstringsToJson(): eerst een tijdelijk
+; bestand schrijven en controleren, dan de vorige versie als .bak bewaren.
+SaveKeySequences(showError := true) {
+    global DefaultKeySequenceFile
+
+    if !IsStorageLoaderReady("Toetsreeksen") {
+        ReportStorageError("De toetsreeksen zijn nog niet geladen en kunnen nog niet worden opgeslagen.", showError)
+        return false
+    }
+    return WriteKeySequencesToJson(DefaultKeySequenceFile, showError)
+}
+
+WriteKeySequencesToJson(path, showError) {
+    tempPath := path ".tmp"
+    backupPath := path ".bak"
+
+    try {
+        SplitPath(path, , &directory)
+        if directory != "" && !DirExist(directory)
+            DirCreate(directory)
+
+        jsonText := Jxon_Dump(BuildKeySequenceDocument(), 2)
+
+        if FileExist(tempPath)
+            FileDelete(tempPath)
+        FileAppend(jsonText, tempPath, "UTF-8-RAW")
+
+        verifyText := FileRead(tempPath, "UTF-8")
+        verifyDocument := Jxon_Load(&verifyText)
+        if !(verifyDocument is Map) || !verifyDocument.Has("keySequences")
+            throw Error("Controle van het tijdelijke JSON-bestand is mislukt.")
+
+        if FileExist(path)
+            FileCopy(path, backupPath, true)
+        FileMove(tempPath, path, true)
+        return true
+    } catch as error {
+        if FileExist(tempPath)
+            try FileDelete(tempPath)
+        ReportStorageError(
+            Format("De toetsreeksen konden niet worden opgeslagen.`n`n{1}`n`n{2}", path, error.Message),
+            showError
+        )
+        return false
+    }
+}
+
+FindKeySequenceIndexById(id) {
+    global KeySequences
+
+    for index, item in KeySequences {
+        if item["Id"] = id
+            return index
+    }
+    return 0
+}
+
+; ---------------------------------------------------------------------------
+; Toetsreeksen - sneltoetsen registreren en afspelen
+; ---------------------------------------------------------------------------
+
+; Hetzelfde functieobject per programmanaam: AutoHotkey vindt een
+; HotIf-variant van een sneltoets alleen terug via precies dat object.
+GetKeySequenceWindowCriterion(process) {
+    global KeySequenceWindowCriteria
+
+    key := StrLower(process)
+    if !KeySequenceWindowCriteria.Has(key)
+        KeySequenceWindowCriteria[key] := KeySequenceWindowIsActive.Bind(key)
+    return KeySequenceWindowCriteria[key]
+}
+
+KeySequenceWindowIsActive(process, *) {
+    return WinActive("ahk_exe " process) ? true : false
+}
+
+; Zet alle eerder geregistreerde sneltoetsen uit en registreert de actieve,
+; geldige toetsreeksen opnieuw. Dezelfde sneltoets mag in verschillende
+; applicaties een andere reeks starten; binnen één applicatie wint de
+; eerste reeks in de lijst en krijgen de volgende de status Conflict.
+ReloadKeySequenceHotkeys() {
+    global KeySequences, RuntimeKeySequenceHotkeys, KeySequenceStatus
+
+    for _, registration in RuntimeKeySequenceHotkeys {
+        try {
+            HotIf(registration["Criterion"])
+            Hotkey(registration["Key"], "Off")
+        }
+    }
+    HotIf()
+
+    RuntimeKeySequenceHotkeys := []
+    KeySequenceStatus := Map()
+    seenCombinations := Map()
+    registeredCount := 0
+
+    for _, item in KeySequences {
+        if !item["Enabled"] {
+            KeySequenceStatus[item["Id"]] := "Uit"
+            continue
+        }
+
+        problem := GetKeySequenceItemProblem(item)
+        if problem != "" {
+            KeySequenceStatus[item["Id"]] := NormalizeKeySequenceProcess(item["AppProcess"]) = ""
+                ? "Geen applicatie"
+                : "Ongeldig"
+            DebugLog("!", "Toetsreeks", "Overgeslagen (" item["Id"] "): " problem)
+            continue
+        }
+
+        combination := item["Hotkey"] "|" item["AppProcess"]
+        if seenCombinations.Has(combination) {
+            KeySequenceStatus[item["Id"]] := "Conflict"
+            DebugLog("!", "Toetsreeks", "Overgeslagen (" item["Id"] "): sneltoets al in gebruik in " item["AppProcess"] ".")
+            continue
+        }
+        seenCombinations[combination] := true
+
+        criterion := GetKeySequenceWindowCriterion(item["AppProcess"])
+        try {
+            HotIf(criterion)
+            Hotkey(item["Hotkey"], RunKeySequenceHotkey.Bind(item["Id"]), "On")
+            RuntimeKeySequenceHotkeys.Push(Map("Key", item["Hotkey"], "Criterion", criterion))
+            KeySequenceStatus[item["Id"]] := "Actief"
+            registeredCount += 1
+        } catch as error {
+            KeySequenceStatus[item["Id"]] := "Fout"
+            DebugLog("✕", "Toetsreeks", "Sneltoets niet geregistreerd (" item["Id"] "): " error.Message)
+        }
+    }
+    HotIf()
+
+    DebugLog("i", "Toetsreeksen", registeredCount " sneltoets(en) actief.")
+}
+
+; Wacht tot de gebruiker de sneltoets heeft losgelaten. Anders tellen de
+; nog ingedrukte Alt/Shift/Ctrl mee in de eerste stappen (dan wordt
+; "Pijl omlaag" bijvoorbeeld Alt+Shift+Pijl omlaag).
+WaitForKeySequenceModifierRelease(timeoutSeconds := 2) {
+    for _, key in ["Ctrl", "Alt", "Shift", "LWin", "RWin"] {
+        if !KeyWait(key, "T" timeoutSeconds)
+            return false
+    }
+    return true
+}
+
+RunKeySequenceHotkey(itemId, *) {
+    global KeySequences, KeySequenceRunning
+
+    ; Eén reeks tegelijk: een tweede druk tijdens het afspelen doet niets.
+    if KeySequenceRunning
+        return
+
+    index := FindKeySequenceIndexById(itemId)
+    if !index
+        return
+    item := KeySequences[index]
+
+    try {
+        steps := ParseKeySequenceSteps(item["Steps"])
+    } catch {
+        return
+    }
+
+    KeySequenceRunning := true
+    try {
+        if !WaitForKeySequenceModifierRelease() {
+            ShowNotification("Toetsreeks '" item["Name"] "' niet gestart: laat de sneltoets los.", 4000, "warning")
+            return
+        }
+
+        process := item["AppProcess"]
+        if !WinActive("ahk_exe " process)
+            return
+
+        DebugLog("→", "Toetsreeks", Format("Start {1} in {2} ({3} stappen).", itemId, process, steps.Length))
+        for stepIndex, step in steps {
+            if step["Type"] = "wait" {
+                Sleep(step["WaitMs"])
+                continue
+            }
+
+            ; Een dialoog of paneel van dezelfde applicatie mag (dat is vaak
+            ; precies de bedoeling); een andere applicatie niet.
+            if !WinActive("ahk_exe " process) {
+                DebugLog("!", "Toetsreeks", Format("Gestopt bij stap {1} van {2}: andere applicatie actief.", stepIndex, itemId))
+                ShowNotification(
+                    "Toetsreeks '" item["Name"] "' gestopt bij stap " stepIndex ": er werd een andere applicatie actief.",
+                    5000,
+                    "warning"
+                )
+                return
+            }
+
+            Send(step["Send"])
+            if item["StepDelayMs"] > 0 && stepIndex < steps.Length
+                Sleep(item["StepDelayMs"])
+        }
+        DebugLog("✓", "Toetsreeks", "Afgerond: " itemId ".")
+    } finally {
+        KeySequenceRunning := false
+    }
+}
+
+; ---------------------------------------------------------------------------
+; Toetsreeksen - interface
+; ---------------------------------------------------------------------------
+
+RefreshKeySequenceList(selectId := "") {
+    global KeySequences, KeySequenceLV, KeySequenceStatus
+
+    if !IsObject(KeySequenceLV)
+        return
+
+    KeySequenceLV.Opt("-Redraw")
+    KeySequenceLV.Delete()
+    for _, item in KeySequences {
+        status := KeySequenceStatus.Has(item["Id"])
+            ? KeySequenceStatus[item["Id"]]
+            : (item["Enabled"] ? "Actief" : "Uit")
+        row := KeySequenceLV.Add(
+            "",
+            status,
+            item["Name"],
+            FormatKeySequenceHotkey(item["Hotkey"]),
+            item["AppProcess"],
+            JoinKeySequenceSteps(item["Steps"]),
+            item["Id"]
+        )
+        if selectId != "" && item["Id"] = selectId
+            KeySequenceLV.Modify(row, "Select Focus Vis")
+    }
+    KeySequenceLV.Opt("+Redraw")
+}
+
+GetSelectedKeySequenceIndex() {
+    global KeySequenceLV
+
+    if !IsObject(KeySequenceLV)
+        return 0
+    row := KeySequenceLV.GetNext()
+    if !row
+        return 0
+    return FindKeySequenceIndexById(KeySequenceLV.GetText(row, 6))
+}
+
+NewKeySequence(*) {
+    ShowKeySequenceEditor()
+}
+
+EditSelectedKeySequence(*) {
+    global KeySequences
+
+    index := GetSelectedKeySequenceIndex()
+    if !index {
+        MsgBox("Selecteer eerst een toetsreeks.", "DocBot", "Iconi")
+        return
+    }
+    ShowKeySequenceEditor(KeySequences[index])
+}
+
+DeleteSelectedKeySequence(*) {
+    global KeySequences
+
+    index := GetSelectedKeySequenceIndex()
+    if !index {
+        MsgBox("Selecteer eerst een toetsreeks.", "DocBot", "Iconi")
+        return
+    }
+    if MsgBox("Toetsreeks '" KeySequences[index]["Name"] "' verwijderen?", "DocBot", "YesNo Icon!") != "Yes"
+        return
+
+    KeySequences.RemoveAt(index)
+    SaveKeySequences()
+    ReloadKeySequenceHotkeys()
+    RefreshKeySequenceList()
+}
+
+; Programmanamen van de zichtbare vensters die nu open zijn, als keuzelijst
+; voor de applicatie. Venstertitels worden alleen gebruikt om lege
+; hulpvensters over te slaan en worden nergens bewaard of gelogd.
+GetKeySequenceAppCandidates() {
+    static ignored := Map(
+        "applicationframehost.exe", true, "textinputhost.exe", true,
+        "shellexperiencehost.exe", true, "searchhost.exe", true,
+        "startmenuexperiencehost.exe", true, "lockapp.exe", true
+    )
+
+    ownPid := DllCall("GetCurrentProcessId", "UInt")
+    found := Map()
+    for _, hwnd in WinGetList() {
+        try {
+            if !(WinGetStyle(hwnd) & 0x10000000)  ; WS_VISIBLE
+                continue
+            if WinGetTitle(hwnd) = ""
+                continue
+            if WinGetPID(hwnd) = ownPid
+                continue
+            process := NormalizeKeySequenceProcess(WinGetProcessName(hwnd))
+        } catch {
+            continue
+        }
+        if process != "" && !ignored.Has(process)
+            found[process] := true
+    }
+
+    candidates := []
+    for process in found
+        candidates.Push(process)
+    return candidates
+}
+
+AddKeySequenceEditorLabel(dlg, x, y, w, text) {
+    global C
+
+    label := dlg.AddText("x" x " y" y " w" w " h20 Background" C["Card"], text)
+    label.SetFont("s10 c" C["Text"], "Segoe UI")
+    return label
+}
+
+AddKeySequenceEditorHint(dlg, x, y, w, h, text) {
+    global C
+
+    hint := dlg.AddText("x" x " y" y " w" w " h" h " Background" C["Card"], text)
+    hint.SetFont("s8 c" C["Muted"], "Segoe UI")
+    return hint
+}
+
+; Bewerkvenster voor een nieuwe, bestaande of uit een pakket overgenomen
+; toetsreeks. source is 0 (nieuw), een bestaand item, of een kopie uit de
+; bibliotheek zonder Id.
+ShowKeySequenceEditor(source := 0) {
+    global MainGui, C, KeySequenceEditorGui
+
+    if IsObject(KeySequenceEditorGui)
+        try KeySequenceEditorGui.Destroy()
+
+    existingId := ""
+    if IsObject(source) && source.Has("Id") && FindKeySequenceIndexById(source["Id"])
+        existingId := source["Id"]
+
+    value(field, fallback := "") => IsObject(source) && source.Has(field) ? source[field] : fallback
+
+    dlg := Gui("+Owner" MainGui.Hwnd " -MaximizeBox -MinimizeBox", "DocBot - Toetsreeks")
+    KeySequenceEditorGui := dlg
+    dlg.BackColor := C["Window"]
+    dlg.SetFont("s10 c" C["Text"], "Segoe UI")
+
+    heading := dlg.AddText(
+        "x24 y18 w572 h30 Background" C["Window"],
+        existingId != "" ? "Toetsreeks wijzigen" : "Toetsreeks toevoegen"
+    )
+    heading.SetFont("s16 bold c" C["Text"], "Segoe UI")
+
+    explanation := dlg.AddText(
+        "x24 y50 w572 h34 Background" C["Window"],
+        "Met de sneltoets speelt DocBot de stappen hieronder af, maar alleen als de gekozen applicatie het actieve venster is."
+    )
+    explanation.SetFont("s9 c" C["Muted"], "Segoe UI")
+
+    card := dlg.AddText("x24 y94 w572 h408 Background" C["Card"], "")
+    RoundControl(card, 16)
+
+    fields := Map()
+
+    AddKeySequenceEditorLabel(dlg, 44, 114, 150, "Naam")
+    fields["Name"] := dlg.AddEdit("x200 y110 w376 h26", value("Name"))
+
+    fields["Enabled"] := dlg.AddCheckbox("x200 y146 w200 h22 Background" C["Card"], "Actief")
+    fields["Enabled"].Value := value("Enabled", true) ? 1 : 0
+
+    AddKeySequenceEditorLabel(dlg, 44, 182, 150, "Sneltoets")
+    ; Limit3: geen sneltoets zonder modificatietoets en geen Shift-only;
+    ; ValidateKeySequenceHotkey() eist daarnaast Ctrl, Alt of Win.
+    fields["Hotkey"] := dlg.AddHotkey("x200 y178 w200 h26 Limit3", value("Hotkey"))
+    AddKeySequenceEditorHint(dlg, 410, 182, 166, 20, "bijv. Alt+Shift+V")
+
+    AddKeySequenceEditorLabel(dlg, 44, 220, 150, "Applicatie")
+    candidates := GetKeySequenceAppCandidates()
+    fields["App"] := dlg.AddComboBox("x200 y216 w280", candidates)
+    fields["App"].Text := value("AppProcess")
+    refreshButton := dlg.AddButton("x488 y215 w88 h28", "Vernieuwen")
+    refreshButton.OnEvent("Click", RefreshKeySequenceAppCandidates.Bind(fields["App"]))
+    AddKeySequenceEditorHint(
+        dlg, 200, 250, 376, 32,
+        "Kies een geopende applicatie of typ de programmanaam, bijvoorbeeld winword.exe. Staat je applicatie er niet bij? Open haar en klik op Vernieuwen."
+    )
+
+    AddKeySequenceEditorLabel(dlg, 44, 292, 150, "Stappen")
+    stepsText := ""
+    for index, step in value("Steps", [])
+        stepsText .= (index > 1 ? "`r`n" : "") step
+    fields["Steps"] := dlg.AddEdit("x200 y288 w376 h110 Multi VScroll WantReturn", stepsText)
+    AddKeySequenceEditorHint(
+        dlg, 200, 402, 376, 34,
+        "Eén stap per regel, bijvoorbeeld Shift+Esc, Pijl omlaag of Alt+V. Wacht 500 voegt een pauze van 500 ms toe."
+    )
+
+    AddKeySequenceEditorLabel(dlg, 44, 452, 150, "Pauze tussen stappen")
+    fields["Delay"] := dlg.AddEdit("x200 y448 w80 h26 Number", value("StepDelayMs", KeySequenceDefaultStepDelayMs()))
+    AddKeySequenceEditorLabel(dlg, 288, 452, 40, "ms")
+
+    cancelButton := dlg.AddButton("x324 y518 w128 h36", "Annuleren")
+    saveButton := dlg.AddButton("x468 y518 w128 h36 Default", "Opslaan")
+    cancelButton.OnEvent("Click", CloseKeySequenceEditor)
+    saveButton.OnEvent("Click", SaveKeySequenceFromEditor.Bind(fields, existingId, value("Origin")))
+    dlg.OnEvent("Escape", CloseKeySequenceEditor)
+    dlg.OnEvent("Close", CloseKeySequenceEditor)
+    dlg.Show("w620 h574 Center")
+    fields["Name"].Focus()
+}
+
+RefreshKeySequenceAppCandidates(combo, *) {
+    current := combo.Text
+    combo.Delete()
+    combo.Add(GetKeySequenceAppCandidates())
+    combo.Text := current
+}
+
+CloseKeySequenceEditor(*) {
+    global KeySequenceEditorGui
+
+    if IsObject(KeySequenceEditorGui)
+        try KeySequenceEditorGui.Destroy()
+    KeySequenceEditorGui := 0
+}
+
+SaveKeySequenceFromEditor(fields, existingId, origin, *) {
+    global KeySequences, KeySequenceStatus
+
+    name := Trim(fields["Name"].Value)
+    if name = "" {
+        MsgBox("Vul een naam in.", "DocBot", "Icon!")
+        fields["Name"].Focus()
+        return
+    }
+
+    hotkeyProblem := ValidateKeySequenceHotkey(fields["Hotkey"].Value)
+    if hotkeyProblem != "" {
+        MsgBox(hotkeyProblem, "DocBot", "Icon!")
+        fields["Hotkey"].Focus()
+        return
+    }
+    hotkeyText := NormalizeKeySequenceHotkey(fields["Hotkey"].Value)
+
+    process := NormalizeKeySequenceProcess(fields["App"].Text)
+    if process = "" {
+        MsgBox("Kies de applicatie waarin de toetsreeks werkt, of typ de programmanaam die op .exe eindigt.", "DocBot", "Icon!")
+        fields["App"].Focus()
+        return
+    }
+    if process = StrLower(ProcessGetName(DllCall("GetCurrentProcessId", "UInt"))) {
+        MsgBox("Een toetsreeks kan niet in DocBot zelf werken. Kies een andere applicatie.", "DocBot", "Icon!")
+        fields["App"].Focus()
+        return
+    }
+
+    try {
+        steps := NormalizeKeySequenceStepTexts(SplitKeySequenceStepsText(fields["Steps"].Value))
+    } catch as stepsError {
+        MsgBox(stepsError.Message, "DocBot", "Icon!")
+        fields["Steps"].Focus()
+        return
+    }
+
+    delayText := Trim(fields["Delay"].Value)
+    delay := delayText = "" ? KeySequenceDefaultStepDelayMs() : Integer(delayText)
+    if delay > KeySequenceMaxStepDelayMs() {
+        MsgBox(Format("De pauze tussen stappen mag maximaal {1} ms zijn.", KeySequenceMaxStepDelayMs()), "DocBot", "Icon!")
+        fields["Delay"].Focus()
+        return
+    }
+
+    enabled := fields["Enabled"].Value = 1
+    if enabled {
+        for _, other in KeySequences {
+            if other["Id"] != existingId && other["Enabled"]
+                && other["Hotkey"] = hotkeyText && other["AppProcess"] = process {
+                MsgBox(
+                    Format(
+                        "De sneltoets {1} wordt in {2} al gebruikt door '{3}'. Kies een andere sneltoets.",
+                        FormatKeySequenceHotkey(hotkeyText), process, other["Name"]
+                    ),
+                    "DocBot",
+                    "Icon!"
+                )
+                fields["Hotkey"].Focus()
+                return
+            }
+        }
+    }
+
+    item := NormalizeKeySequenceItem(Map(
+        "Id", existingId,
+        "Name", name,
+        "Enabled", enabled,
+        "Hotkey", hotkeyText,
+        "AppProcess", process,
+        "Steps", steps,
+        "StepDelayMs", delay,
+        "Origin", origin
+    ))
+
+    index := existingId != "" ? FindKeySequenceIndexById(existingId) : 0
+    if index
+        KeySequences[index] := item
+    else
+        KeySequences.Push(item)
+
+    if !SaveKeySequences()
+        return
+
+    ReloadKeySequenceHotkeys()
+    RefreshKeySequenceList(item["Id"])
+    CloseKeySequenceEditor()
+
+    if enabled && KeySequenceStatus.Has(item["Id"]) && KeySequenceStatus[item["Id"]] != "Actief"
+        MsgBox(
+            "De toetsreeks is opgeslagen, maar de sneltoets kon niet worden ingesteld. Kies een andere sneltoets.",
+            "DocBot",
+            "Icon!"
+        )
 }
 
 ; =============================================================================

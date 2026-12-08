@@ -4253,6 +4253,75 @@ speed dials, SMS default texts and call action.
   interval of one minute keeps that window small.
 
 
+---
+
+## D-081 — Key sequences: a user hotkey that plays fixed keys in one chosen application
+
+**Status:** Provisional. Requested by the project owner on 2026-12-02 and
+implemented on `claude/project-thread-pihej2`
+(`AppVersion 2.5-toetsreeksen.2`; `2.6-dev.2` after `develop` was merged in). Not yet functionally validated on
+Windows (D-037). Numbered D-081 because `release/2.5-rc` already uses D-080.
+
+**Background**
+
+Preparing documents in HiX means repeating the same keys many times in a
+row (Shift+Esc, Down, Alt+V, Alt+Q, read, repeat). The project owner asked
+for one DocBot hotkey (e.g. Alt+Shift+V) that plays such a sequence, and
+confirmed that the example only opens panels to review information: no
+approval or sign-off step is automated.
+
+**Decision**
+
+- New feature "Toetsreeksen" with its own sidebar page. Each key sequence
+  has a name, an enabled flag, a hotkey, the process name of the one
+  application it works in, a list of steps and a pause between steps.
+- The user chooses the application per sequence (project owner, 2026-12-02);
+  it is not fixed to HiX. The choice is a process name (e.g. `winword.exe`),
+  picked from the open windows or typed. Window titles are never stored,
+  because they can contain patient data.
+- No packages of predefined sequences for now (project owner, 2026-12-07,
+  after reviewing the mockup; they may be added later). Instead three
+  defaults are written once on first run (`DefaultKeySequences()`):
+  "Volgende stuk beoordelen" (Alt+Shift+V: Shift+Esc, Down, Alt+V, Alt+Q),
+  "Vorige stuk" (Alt+Shift+C: Shift+Esc, Up, Alt+V, Alt+Q) and
+  "Voorblad en Naslag openen" (Alt+Shift+O: Alt+V, wait 100 ms, Alt+Q). They
+  have no application, because HiX's process name differs per workplace;
+  until the user picks one their status is "Geen applicatie" and the hotkey
+  is not registered. A deleted default does not come back.
+- Steps are human-readable lines (`Shift+Esc`, `Pijl omlaag`, `Alt+V`,
+  `Wacht 500`), Dutch and English key names, `+` or `-` as separator, stored
+  in one canonical display form and translated to `Send` syntax at run time.
+- Safety rules: the hotkey needs Ctrl, Alt or Win; it only fires while the
+  chosen application is active (`HotIf`); DocBot waits until the hotkey's
+  modifiers are released; it stops when another application becomes active;
+  one sequence runs at a time; at most 50 steps; no clipboard use.
+- Storage in `toetsreeksen.json` in the OneDrive user folder with its own
+  storage loader, not in the registry (see `docs/ARCHITECTURE.md` §9b).
+- No telemetry for key sequences. The standard log records only the item ID,
+  the process name, the number of steps and why a sequence stopped.
+
+**Reasoning**
+
+- Same kind of output as the existing hotstring key mode: fixed,
+  user-chosen keys in the active window. DocBot reads nothing from the
+  target application and makes no content decision, so the regulatory
+  qualification is unchanged (`docs/REGULATORY_ASSESSMENT.md` §5.2b/§7).
+- Binding to one process and stopping on a window change limits the main
+  risk: blind keys landing in the wrong application.
+- Defaults without an application keep the first run safe: no hotkey is
+  active until the user has chosen where it applies.
+
+**Consequences**
+
+- `docs/INTENDED_PURPOSE.md` §4–§7 gain key sequences as input, output,
+  autonomous action and limitation. This is an extension of the approved
+  intended purpose and needs the project owner's approval (the merge of this
+  change).
+- A default sequence that would approve, sign or send something is a
+  change of clinical content and requires reassessment first.
+- If the target application runs behind a remote-app client (e.g. Citrix),
+  the process name is that client's, so a sequence would fire in every
+  application shown through it. Open question for Windows validation.
 ## D-080 — Phone-action dialogs are owned by the hidden script window, not the main window
 
 **Status:** Implemented on `claude/belvenster-los` (branched from
